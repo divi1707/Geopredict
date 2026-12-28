@@ -110,12 +110,22 @@ because they were not released under an open licence.
 - Nine blind samples are marine sandstone, which is not a training class. They count as errors.
 - Fine and coarse siltstone are often confused with each other.
 
+### Why mudstone is missed
+
+Mudstone and wackestone look alike on these logs, and what separates them changes from well to
+well. A model trained only to split the two scores an AUC of 0.91 on random rows but 0.53 on unseen
+wells, where 0.5 is a coin flip. Favouring mudstone in the full model does not help: at four times
+the weight it finds 13% of the mudstone, only 11% of its mudstone calls are right, and accuracy
+drops from 57.7% to 54.6%. The model was therefore left alone, and the dashboard says to read
+"wackestone" as "wackestone or mudstone". With the two merged, accuracy on unseen training wells is
+62.3%. `python scripts/mudstone_check.py` reproduces this from the training wells alone.
+
 ## Layout
 
 ```
 app.py               Streamlit dashboard
 geopredict/          LAS reader, features, models, decoding, metrics
-scripts/             evaluate, train, figures
+scripts/             evaluate, train, figures, mudstone check
 models/              trained models
 reports/             metrics, predictions, figures
 tests/

@@ -222,6 +222,9 @@ with view:
         )
     if result["In_domain"].mean() < 0.9:
         st.warning("More than 10% of these samples look unlike the training wells.")
+    if (result["Predicted"] == 6).any():
+        notes = [*notes, "Read wackestone as wackestone or mudstone: these logs do not separate "
+                 "the two reliably."]
     if notes:
         st.caption(" ".join(notes))
     st.plotly_chart(log_plot(result, bool(core.any())), width="stretch")
