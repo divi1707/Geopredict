@@ -1,131 +1,128 @@
 # GeoPredict
-### Advanced Multi-Model ML Pipeline for Automated Subsurface Facies Classification
 
-An end-to-end data science pipeline that automates expert-level lithofacies interpretation from raw wireline log curves, wrapped in a live interactive web application for use by asset teams and petrophysicists.
+Predicts rock facies from wireline logs, and is tested on wells it has never seen.
 
-🔗 **[Live Interactive Dashboard](https://facies-prediction-dashboard-yrvvff4umzeyf36ptmqbxu.streamlit.app/)**
+A geologist normally assigns facies by describing core, which exists for few wells. GeoPredict
+learns from nine cored wells and one pseudo-well in the Council Grove gas reservoir (Kansas) and
+labels every half foot of a new well from its logs, with a confidence for each label.
 
----
+![Core description and prediction for the two blind wells](reports/figures/blind_wells.png)
 
-## Table of Contents
+## Results
 
-- [Project Overview](#project-overview)
-- [Repository Structure](#repository-structure)
-- [Engineering Pipeline](#engineering-pipeline)
-- [Dashboard Features](#dashboard-features)
-- [Performance Metrics](#performance-metrics)
-- [Local Setup](#local-setup)
-- [Tech Stack](#tech-stack)
+The test is the one used by the [SEG 2016 machine learning contest](https://github.com/seg/2016-ml-contest):
+STUART and CRAWFORD, two wells kept out of training entirely.
 
----
+| Model | Test | Accuracy | Macro F1 | Within adjacent facies |
+|---|---|---:|---:|---:|
+| Version 1 (random forest) | Random rows, inflated by leakage | 69.5% | 0.68 | 94.4% |
+| Version 1 | Leave one well out | 51.8% | 0.43 | 91.0% |
+| Version 1 | Blind wells | 55.0% | 0.45 | 87.1% |
+| **Version 2** | Leave one well out | **57.7%** | **0.49** | **92.0%** |
+| **Version 2** | Blind wells | **60.2%** | 0.43 | **91.1%** |
+| Version 1, no geology curves | Blind wells | 27.9% | 0.17 | 45.7% |
+| **Version 2, logs only** | Blind wells | **54.5%** | **0.39** | **85.7%** |
 
-## Project Overview
+- **Why 69.5% was not real.** Samples are half a foot apart and beds are several feet thick. A
+  random split puts the neighbours of each test sample in the training set, so the model is graded
+  on rock it has already seen. Holding out whole wells removes that.
+- **How it compares.** The contest was won with a median score of 0.639. Rerunning the winning
+  method with this repository's scoring gives about 0.624. Version 2 scores 0.602, below the winner.
+- **Uncertainty.** The 95% interval on the 60.2% is 54% to 66% (bootstrap over 10 ft blocks).
+  Two wells are a small test.
+- **Confidence means something.** The most confident half of the blind predictions is right 71% of
+  the time, and the calibration error is 0.04.
+- **"Adjacent"** counts a prediction as right if it is a facies that grades into the true one, as
+  the contest defined it.
 
-Identifying rock facies (lithology types) from wireline well logs is foundational to reservoir characterization, stratigraphic correlation, and economic asset evaluation. Traditionally, this workflow depends on physical core inspections manually correlated with log signatures by senior domain experts — a process that is time-consuming, expensive, and scales poorly across large basins.
+The model design was fixed using leave-one-well-out scores on the training wells, and committed
+before the blind wells were scored.
 
-GeoPredict treats subsurface characterization as a **multi-class sequence classification task**. Using a rich, highly imbalanced dataset of 9 wells from the **Council Grove Field (Hugoton & Panoma gas reservoirs, Kansas)** as ground truth, the pipeline ingests standard wireline log curves and outputs instant lithology classifications.
-
-### Core Objectives
-
-| Objective | Description |
-|---|---|
-| **Multi-Model Benchmarking** | Systematically evaluate Random Forest and XGBoost against a Sequential 1D-CNN |
-| **Spatial Window Hypothesis** | Demonstrate that depth-windowed sequences outperform per-sample classification |
-| **Facies 5 Stability** | Resolve classification instability over Facies 5, a volatile petrophysical transition zone |
-
----
-
-## Repository Structure
+## How it works
 
 ```
-├── app.py                                        # Production Streamlit web application
-├── requirements.txt                              # Python 3.12 package dependencies
-├── scaler.joblib                                 # Fitted StandardScaler (training baseline)
-├── best_baseline_rf.joblib                       # Pre-trained Random Forest model
-├── best_baseline_xgb.joblib                      # Pre-trained XGBoost model
-├── best_1d_cnn.h5                                # Pre-trained Keras 1D-CNN model
-│
-├── notebooks/
-│   └── facies_classification_training.ipynb      # EDA, hyperparameter tuning, SHAP analysis
-│
-└── sample data/
-    └── sample_well.las                           # Example wireline log for evaluation testing
+LAS file → units, mnemonics, 0.5 ft sampling → features → ExtraTrees ┐
+                                                          XGBoost    ├→ average → HMM → calibrated
+                                                          1D-CNN     ┘                  probabilities
 ```
 
----
+- **LAS reader.** Matches vendor mnemonics, converts porosity and resistivity to the training
+  units, drops impossible readings, and refuses wells without the required logs.
+- **Features.** Each curve with its neighbours and gradient, neutron and density separated, and
+  position inside the current marine or nonmarine interval. Missing PE is regressed from the other
+  curves.
+- **1D-CNN.** Dilated convolutions see about 15 ft of rock. Training randomly shifts and rescales
+  the logs to imitate calibration differences between wells. It trains in PyTorch and runs in plain
+  NumPy, so the dashboard needs no deep learning framework.
+- **Hidden Markov model.** Uses how often each facies follows another to clean up isolated samples.
+- **Two variants.** The full model needs the geologist's marine indicator (`NM_M`) and relative
+  position (`RELPOS`). Most LAS files lack them, so a second model uses the logs alone.
 
-## Engineering Pipeline
+## What changed from version 1
 
-### Phase A — Exploratory Data Analysis & QC
-
-- **Class Imbalance Mapping** — Quantified frequency variance across 9 target facies layers to prevent naive models from ignoring thin, economically vital reservoir beds.
-- **Smart Imputation** — Missing Photoelectric Effect (PE) curves are filled using a per-well median, falling back to a global average only when a well omits the tool string entirely.
-- **Data Leakage Prevention** — The StandardScaler is fit strictly on the training split before transforming validation and test arrays, ensuring mathematically honest metrics.
-
-### Phase B — Feature Engineering
-
-- **GR_PHIND_ratio** — A custom feature interaction mapping Gamma Ray to Neutron Porosity, isolating clean porous reservoir rock from high-API shaly zones.
-- **Windowed Sequences** — 3-sample rolling means and standard deviations computed per well, preventing depth-boundary contamination across geographically separate wells.
-
-### Phase C — Model Architecture
-
-**Random Forest**
-Configured with `class_weight='balanced'` and tuned via 3-fold cross-validated `GridSearchCV` over tree depths and estimator counts.
-
-**XGBoost**
-Uses a `multi:softprob` objective. Targets are shifted (`y - 1`) during training for 0-indexed compatibility and mapped back to the true 1–9 scale during inference.
-
-**Sequential 1D-CNN**
-Built with TensorFlow/Keras to model continuous vertical depositional patterns. A sequence-slicing window (size = 5) converts 2D scaled data into a 3D array `(samples, 5, features)`, enabling the model to leverage contextual depth intervals above and below each sample — outperforming tree models on complex transitional boundaries.
-
----
-
-## Dashboard Features
-
-The Streamlit application replicates a high-end commercial petrophysical software experience:
-
-- **Automated Alias Resolution** — Maps vendor-dependent column headers (e.g., `GGCE → GR`, `AHT90 → ILD`) via an internal regex dictionary, with manual override dropdowns for full user control.
-- **Multi-Model Inference Workspace** — Sidebar toggle to switch between Random Forest, XGBoost, and 1D-CNN predictions. Missing model assets trigger a graceful fallback with an inline warning.
-- **Advanced Visual Log Strips** — Vertical Matplotlib strip charts mimicking professional log layout records, with optional engineering tracks (Gamma Ray, Deep Resistivity, NM_M, RELPOS) alongside the facies prediction strip.
-- **Interactive Plotly Crossplots** — White-themed scatter plots of Gamma Ray vs. Resistivity with hover inspection of depth, logging metrics, and classification labels.
-- **Automated Performance Scorecard** — If the uploaded `.las` file contains pre-labeled `FACIES` columns, the dashboard auto-generates global accuracy and a full `classification_report`.
-- **Data Export** — One-click download of processed log data and continuous facies predictions as a clean `.csv` for downstream workflows.
-
----
-
-## Performance Metrics
-
-Due to severe class imbalance, the pipeline is evaluated on **Macro-Averaged F1-Score** alongside raw accuracy, following [SEG 2016 ML Contest](https://github.com/seg/2016-ml-contest) guidelines.
-
-| Metric | Target |
+| Version 1 | Version 2 |
 |---|---|
-| Micro Accuracy | ~70% |
-| Macro F1-Score | ~0.69 |
+| Scored on random rows | Scored on unseen wells |
+| Filled in missing geology curves with constants | Separate model trained without them |
+| Fed density porosity in as neutron-density separation | Computes the separation from both logs |
+| Left resistivity unlogged when its median was 5 ohm-m or less | Converts resistivity to log10 always |
+| Mixed fractional and percent porosity | Converts to percent |
+| Predicted facies for wells with only a gamma ray log | Explains what is missing and stops |
+| Rolling features assumed 0.5 ft sampling | Resamples every file to 0.5 ft |
 
-**SHAP Explainability** — SHAP (SHapley Additive exPlanations) analysis is integrated into the training notebook to verify that model predictions are driven by physically meaningful log variations (e.g., high GR → shale, low porosity → dense limestone) rather than arbitrary noise.
+The original notebook is kept in [`notebooks/version_1_training.ipynb`](notebooks/version_1_training.ipynb).
 
----
+## Run it
 
-## Local Setup
-
-**Prerequisites:** Python 3.11 or 3.12 (avoid 3.14 for TensorFlow wheel compatibility)
+Python 3.12:
 
 ```bash
-# 1. Clone the repository
-git clone https://github.com/prgoff/facies-prediction-dashboard.git
-cd facies-prediction-dashboard
-
-# 2. Install dependencies
+git clone https://github.com/divi1707/Geopredict.git
+cd Geopredict
 pip install -r requirements.txt
-
-# 3. Launch the app
 streamlit run app.py
 ```
 
----
+The dashboard opens on a blind well beside its core description. `sample data/` has LAS files to
+upload, including one with only a gamma ray log that should be refused.
 
-## Tech Stack
+To retrain and check:
 
-`Python` · `TensorFlow / Keras` · `XGBoost` · `Scikit-learn` · `Streamlit` · `Matplotlib` · `Plotly` · `SHAP` · `LAS File Processing`
+```bash
+pip install -r requirements-dev.txt
+python scripts/evaluate.py --blind   # every number above
+python scripts/train.py              # the models in models/
+python scripts/figures.py
+pytest
+```
 
-**Domains:** Geophysics · Petrophysics · Well-Log Analysis · Machine Learning · Deep Learning (1D-CNN)· Lithofacies Classification · Explainable AI
+The contest data are downloaded from the SEG repository on first use. They are not included here
+because they were not released under an open licence.
+
+## Limits
+
+- Trained on one formation in one area. Predictions elsewhere are not validated. The dashboard
+  flags logs that look unlike the training wells, but that check cannot confirm the formation.
+- Some facies are missed almost entirely. In the blind wells it finds none of the 55 mudstone, 14
+  nonmarine sandstone or 6 bafflestone samples. Mudstone mostly comes out as wackestone, which it
+  grades into. Version 1 found 20% of the mudstone, so this is a step back, and it is why blind
+  macro F1 is no better than version 1's.
+- Nine blind samples are marine sandstone, which is not a training class. They count as errors.
+- Fine and coarse siltstone are often confused with each other.
+
+## Layout
+
+```
+app.py               Streamlit dashboard
+geopredict/          LAS reader, features, models, decoding, metrics
+scripts/             evaluate, train, figures
+models/              trained models
+reports/             metrics, predictions, figures
+tests/
+```
+
+## Credits
+
+Data: Kansas Geological Survey and the University of Kansas, through the SEG 2016 contest. The
+facies scheme follows Hall, B. (2016), *Facies classification using machine learning*, The Leading
+Edge 35(10).

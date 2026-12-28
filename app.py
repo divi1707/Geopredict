@@ -1,543 +1,330 @@
-import io
+"""GeoPredict dashboard. Run with: streamlit run app.py"""
 
-import joblib
-import lasio
-import matplotlib.colors as mcolors
-import matplotlib.pyplot as plt
-import numpy as np
+import json
+
 import pandas as pd
-import plotly.express as px
+import plotly.graph_objects as go
 import streamlit as st
+from plotly.subplots import make_subplots
 
-st.set_page_config(
-    page_title="Facies Predictor",
-    layout="wide",
-    initial_sidebar_state="expanded",
-)
+from geopredict.config import FACIES, MODEL_DIR, REPORT_DIR, STEP_FT
+from geopredict.data import load_blind
+from geopredict.interpret import beds, explain, prediction_table
+from geopredict.las_io import ALIASES, LABELS, UnusableLog, detect_curves, read_las, standardise
+from geopredict.model import FaciesModel
 
-st.markdown("""
-<style>
-    [data-testid="stSidebar"] { background: #0f1923; }
-    [data-testid="stSidebar"] * { color: #c9d8e8 !important; }
-    [data-testid="stSidebar"] h2,
-    [data-testid="stSidebar"] h3 { color: #5ab4d6 !important; }
-    h1 { color:white !important; letter-spacing: -0.5px; }
-    [data-testid="metric-container"] {
-        background: #f0f6fb;
-        border: 1px solid #c5dde8;
-        border-radius: 8px;
-        padding: 12px 16px;
-    }
-    .section-header {
-        font-size: 1.05rem;
-        font-weight: 600;
-        color: white;
-        border-left: 4px solid #5ab4d6;
-        padding-left: 10px;
-        margin: 1.5rem 0 0.75rem 0;
-    }
-</style>
-""", unsafe_allow_html=True)
+TRAINED_THICKNESS_FT = 250
+LOW_CONFIDENCE = 0.4
+
+st.set_page_config(page_title="GeoPredict", page_icon="🪨", layout="wide")
 
 
-# Constants
-
-FACIES_INFO = {
-    1: {"name": "Nonmarine Sandstone",        "color": "#F4D03F"},
-    2: {"name": "Nonmarine Coarse Silt",      "color": "#F5B041"},
-    3: {"name": "Nonmarine Fine Silt",        "color": "#DC7633"},
-    4: {"name": "Marine Siltstone",           "color": "#A11D33"},
-    5: {"name": "Mudstone",                   "color": "#1B4F72"},
-    6: {"name": "Wackestone",                 "color": "#2E4053"},
-    7: {"name": "Dolomite",                   "color": "#7D6608"},
-    8: {"name": "Packstone-Grainstone",       "color": "#117A65"},
-    9: {"name": "Phylloid Algal Bafflestone", "color": "#145A32"},
-}
-
-FACIES_COLORS = [FACIES_INFO[i]["color"] for i in range(1, 10)]
-CMAP_FACIES   = mcolors.ListedColormap(FACIES_COLORS, "indexed")
-
-CURVE_ALIASES = {
-    "GR": [
-        "GR", "GGCE", "GR_ED", "GAM", "CGR", "SGR", "GRD", "GR_S", 
-        "ECGR", "NGAM", "HGR", "EDTC_GR", "GRS", "GRMAIN", "GGR", "GAMMA",
-        "NGR", "RGR", "GR_NNC", "GMA"
-    ],
-    "ILD_log10": [
-        "ILD_LOG10", "RTAO", "ILD", "LL3", "RT", "AHT90", "AT90", "RILD", 
-        "RLA5", "RD", "RDEEP", "RESDEEP", "HILD", "RT90", "M2R9", "HDIL",
-        "LLD", "AHTD", "ATD", "M2R6", "RLA4", "M2R3", "RES", "RESD"
-    ],
-    "DeltaPHI": [
-        "DELTAPHI", "DPHI", "DPOR", "DEPT_PHI", "DPHI_NPHI", "DPH", 
-        "DPHZ", "POR_DENS", "DPOR_SAN", "DPOR_LIM", "DPHZ_L", "DPHI_LS", 
-        "DPHI_SS", "DPHI_DOL", "DPH_LS", "DPH_SS", "DPOR_LS"
-    ],
-    "PHIND": [
-        "PHIND", "XPOR", "NPHI", "PHIN", "NPHI_HL", "POROSITY", "NPOR", 
-        "CNC", "CNLS", "HNPHI", "NPOR_SAN", "NPOR_LIM", "PHIN_L", "XPOR_LS",
-        "NPHI_LS", "NPHI_SS", "NPHI_DOL", "TNPH", "NPHZ", "NPHZ_L"
-    ],
-    "PE": [
-        "PE", "PDPE", "PEF", "DEN_COR", "PEFZ", "PECO", "PFE", 
-        "PEF_SLB", "PEFZ_EDTC", "PDPE_L", "PE_B", "PEFZ_H", "EDTC_PEFZ"
-    ]
-}
-REQUIRED_CURVES = list(CURVE_ALIASES.keys())
-
-FEATURES_ORDERED = [
-    "GR", "ILD_log10", "DeltaPHI", "PHIND", "PE", "NM_M", "RELPOS",
-    "GR_PHIND_ratio",
-    "GR_roll_mean",        "GR_roll_std",
-    "ILD_log10_roll_mean", "ILD_log10_roll_std",
-    "DeltaPHI_roll_mean",  "DeltaPHI_roll_std",
-    "PHIND_roll_mean",     "PHIND_roll_std",
-    "PE_roll_mean",        "PE_roll_std",
-]
+@st.cache_resource(show_spinner="Loading models")
+def get_model(name: str) -> FaciesModel:
+    return FaciesModel.load(MODEL_DIR / f"{name}.joblib")
 
 
-# Model loading  (cached — runs once per session)
-
-@st.cache_resource
-def load_models():
-    scaler   = joblib.load("scaler.joblib")
-    rf_model = joblib.load("best_baseline_rf.joblib")
-
-    xgb_model = None
-    try:
-        xgb_model = joblib.load("best_baseline_xgb.joblib")
-    except Exception:
-        pass
-
-    cnn_model = None
-    try:
-        from tensorflow.keras.models import load_model as keras_load
-        cnn_model = keras_load("best_1d_cnn.h5")
-    except Exception:
-        pass
-
-    return scaler, rf_model, xgb_model, cnn_model
+@st.cache_data(show_spinner="Downloading the blind wells")
+def get_blind() -> pd.DataFrame:
+    return load_blind()
 
 
-scaler, rf_model, xgb_model, cnn_model = load_models()
-
-# Helper functions
-
-def create_live_sequences(scaled_data: np.ndarray, window_size: int = 5) -> np.ndarray:
-    """Pad a 2-D feature matrix and roll it into 3-D windows for CNN inference."""
-    half_w = window_size // 2
-    padded  = np.pad(scaled_data, ((half_w, half_w), (0, 0)), mode="edge")
-    return np.array([padded[i : i + window_size] for i in range(len(scaled_data))])
+@st.cache_data
+def parse(content: bytes):
+    return read_las(content)
 
 
-def auto_map_curves(df: pd.DataFrame) -> dict:
-    """Return {canonical_curve: detected_column_name | None} for every required curve."""
-    mapping = {}
-    for curve, aliases in CURVE_ALIASES.items():
-        upper = [a.upper() for a in aliases]
-        mapping[curve] = next((c for c in df.columns if c.upper() in upper), None)
-    return mapping
+@st.cache_data(show_spinner="Predicting facies")
+def predict(name: str, df: pd.DataFrame) -> pd.DataFrame:
+    return prediction_table(get_model(name), df)
 
 
-def preprocess(df_las: pd.DataFrame, mapped_columns: dict) -> pd.DataFrame:
-    """Build the model-ready feature frame from a raw LAS dataframe."""
-    df  = pd.DataFrame()
-    n   = len(df_las)
-    df["Depth"] = df_las["Depth"].values
+@st.cache_data
+def get_metrics() -> dict:
+    return json.loads((REPORT_DIR / "metrics.json").read_text())
 
-    for curve in REQUIRED_CURVES:
-        col = mapped_columns.get(curve)
-        df[curve] = (
-            pd.to_numeric(df_las[col], errors="coerce").values
-            if col and col in df_las.columns
-            else np.full(n, np.nan)
+
+def label(i: int) -> str:
+    return f"{FACIES[i][0]}: {FACIES[i][1]}"
+
+
+def log_plot(result: pd.DataFrame, show_core: bool) -> go.Figure:
+    tracks = ["Gamma ray", "Resistivity", "Porosity", "PE"]
+    tracks += (["Core"] if show_core else []) + ["Predicted", "Confidence"]
+    widths = [1.3, 1.2, 1.2, 0.9] + ([0.5] if show_core else []) + [0.5, 0.9]
+    fig = make_subplots(
+        1, len(tracks), shared_yaxes=True, column_widths=widths, horizontal_spacing=0.012,
+        subplot_titles=tracks,
+    )
+    # Blank rows break the lines where logs are missing.
+    depth = result["Depth"]
+    breaks = result.loc[depth.diff().shift(-1) > STEP_FT * 1.5, ["Depth"]] + STEP_FT / 2
+    curves = pd.concat([result, breaks]).sort_values("Depth")
+
+    def line(x, col, name, color, legend=False):
+        fig.add_scatter(
+            x=x, y=curves["Depth"], mode="lines", name=name, showlegend=legend,
+            line={"color": color, "width": 1.4}, row=1, col=col,
+            hovertemplate=f"{name}: %{{x:.2f}}<br>%{{y:.1f}} ft<extra></extra>",
         )
 
-    # Auto-convert raw resistivity → log10 when values are clearly not already logged
-    if df["ILD_log10"].median() > 5.0:
-        df["ILD_log10"] = np.log10(df["ILD_log10"].clip(lower=0.001))
+    line(curves["GR"], 1, "GR (API)", "#2a78d6")
+    line(10 ** curves["ILD_log10"], 2, "Deep resistivity (ohm-m)", "#2a78d6")
+    line(curves["PHIND"] + curves["DeltaPHI"] / 2, 3, "Neutron (%)", "#2a78d6", True)
+    line(curves["PHIND"] - curves["DeltaPHI"] / 2, 3, "Density (%)", "#eb6834", True)
+    line(curves["PE"], 4, "PE (b/e)", "#2a78d6")
 
-    # Geological metadata with safe defaults when absent from the file
-    df["NM_M"] = (
-        pd.to_numeric(df_las["NM_M"], errors="coerce").fillna(1).values
-        if "NM_M" in df_las.columns
-        else np.ones(n)
-    )
-    df["RELPOS"] = (
-        pd.to_numeric(df_las["RELPOS"], errors="coerce").fillna(0.5).values
-        if "RELPOS" in df_las.columns
-        else np.full(n, 0.5)
-    )
-
-    # Median-fill any missing tool readings
-    for col in REQUIRED_CURVES:
-        med = df[col].median()
-        df[col] = df[col].fillna(med if not np.isnan(med) else 0.0)
-
-    # Engineered features
-    df["GR_PHIND_ratio"] = df["GR"] / (df["PHIND"] + 0.001)
-
-    for curve in REQUIRED_CURVES:
-        roll = df[curve].rolling(window=3, min_periods=1)
-        df[f"{curve}_roll_mean"] = roll.mean()
-        df[f"{curve}_roll_std"]  = roll.std().fillna(0)
-
-    df.replace([np.inf, -np.inf], np.nan, inplace=True)
-    df.fillna(df.median(numeric_only=True), inplace=True)
-    return df
-
-
-def facies_label(i: int) -> str:
-    return f"{i} - {FACIES_INFO[i]['name']}" if i in FACIES_INFO else f"Class {i}"
-
-
-def facies_color(i: int) -> str:
-    return FACIES_INFO[i]["color"] if i in FACIES_INFO else "#aaaaaa"
-
-
-def run_inference(model_name: str, X_scaled: np.ndarray) -> np.ndarray:
-    """Route scaled features to the chosen model. Always returns 1-9 integer labels."""
-    if model_name == "Random Forest":
-        return rf_model.predict(X_scaled)
-
-    if model_name == "XGBoost":
-        if xgb_model is not None:
-            # XGBoost was trained on 0-indexed labels (0-8); shift back to 1-9
-            return xgb_model.predict(X_scaled) + 1
-        st.sidebar.warning("XGBoost model not found — falling back to Random Forest.")
-        return rf_model.predict(X_scaled)
-
-    if model_name == "1D-CNN":
-        if cnn_model is not None:
-            X_seq = create_live_sequences(X_scaled, window_size=5)
-            probs = cnn_model.predict(X_seq)
-            # CNN was trained on 0-indexed labels; shift back to 1-9
-            return np.argmax(probs, axis=1) + 1
-        st.sidebar.warning("1D-CNN model not found — falling back to Random Forest.")
-        return rf_model.predict(X_scaled)
-
-    # Fallback
-    return rf_model.predict(X_scaled)
-
-
-def convert_df_to_csv(df: pd.DataFrame) -> bytes:
-    return df.to_csv(index=False).encode("utf-8")
-
-
-def render_facies_legend():
-    cols = st.columns(3)
-    for idx, (fid, info) in enumerate(FACIES_INFO.items()):
-        with cols[idx % 3]:
-            st.markdown(
-                f'<span style="display:inline-block;width:13px;height:13px;'
-                f'background:{info["color"]};border-radius:2px;margin-right:6px;'
-                f'vertical-align:middle;"></span>'
-                f'<span style="font-size:0.82rem;">{fid} - {info["name"]}</span>',
-                unsafe_allow_html=True,
+    def strip(column, col):
+        for i in FACIES:
+            rows = result[result[column] == i]
+            if rows.empty:
+                continue
+            fig.add_bar(
+                x=[1] * len(rows), y=rows["Depth"], orientation="h", width=STEP_FT,
+                marker={"color": FACIES[i][2], "line": {"width": 0}}, name=label(i),
+                showlegend=False, row=1, col=col,
+                hovertemplate=f"{label(i)}<br>%{{y:.1f}} ft<extra>{column}</extra>",
             )
 
+    if show_core:
+        strip("Facies", 5)
+    pred_col = 6 if show_core else 5
+    strip("Predicted", pred_col)
+    present = set(result["Predicted"]) | (set(result["Facies"]) if show_core else set())
+    for i in FACIES:
+        if i in present:
+            fig.add_scatter(
+                x=[None], y=[None], mode="markers", name=label(i), row=1, col=pred_col,
+                marker={"symbol": "square", "size": 11, "color": FACIES[i][2]},
+            )
+    line(100 * curves["Confidence"], pred_col + 1, "Confidence (%)", "#6b6a64")
 
-def render_log_strip(df: pd.DataFrame, df_las: pd.DataFrame, show_advanced: bool):
-    n_tracks  = 5 if show_advanced else 3
-    fig_width = 14 if show_advanced else 10
-    fig, axes = plt.subplots(1, n_tracks, figsize=(fig_width, 10), sharey=True)
-    depth     = df["Depth"]
-    axes[0].invert_yaxis()
-
-    # Track 0 - Gamma Ray
-    axes[0].plot(df["GR"], depth, color="#1a3a52", lw=0.9)
-    axes[0].set_title("GR", fontsize=9, fontweight="bold")
-    axes[0].set_xlabel("API", fontsize=8)
-    axes[0].set_ylabel("Depth", fontsize=8)
-    axes[0].grid(True, linestyle=":", alpha=0.4)
-
-    # Track 1 - Resistivity
-    axes[1].plot(df["ILD_log10"], depth, color="#1565c0", lw=0.9)
-    axes[1].set_title("ILD", fontsize=9, fontweight="bold")
-    axes[1].set_xlabel("Log10 Ohm-m", fontsize=8)
-    axes[1].grid(True, linestyle=":", alpha=0.4)
-
-    if show_advanced:
-        # Track 2 - PHIND
-        axes[2].plot(df["PHIND"], depth, color="#2e7d32", lw=0.9)
-        axes[2].set_title("PHIND", fontsize=9, fontweight="bold")
-        axes[2].set_xlabel("v/v", fontsize=8)
-        axes[2].grid(True, linestyle=":", alpha=0.4)
-
-        # Track 3 - NM_M and RELPOS overlay
-        nm   = df_las["NM_M"].values   if "NM_M"   in df_las.columns else np.ones(len(df))
-        rpos = df_las["RELPOS"].values  if "RELPOS" in df_las.columns else np.linspace(0, 1, len(df))
-        # Guard length mismatches caused by depth filtering
-        nm   = nm[:len(depth)]   if len(nm)   > len(depth) else np.resize(nm,   len(depth))
-        rpos = rpos[:len(depth)] if len(rpos) > len(depth) else np.resize(rpos, len(depth))
-        axes[3].plot(nm,   depth, color="#6a1b9a", lw=1.2, label="NM_M")
-        axes[3].plot(rpos, depth, color="#e65100", lw=0.8, ls="--", label="RELPOS")
-        axes[3].set_title("Env / Pos", fontsize=9, fontweight="bold")
-        axes[3].set_xlabel("Code / Index", fontsize=8)
-        axes[3].legend(fontsize=7, loc="lower right")
-        axes[3].grid(True, linestyle=":", alpha=0.4)
-
-        facies_ax = axes[4]
-    else:
-        facies_ax = axes[2]
-
-    # Predicted Facies strip
-    pred  = df["Predicted_Facies"].values
-    strip = np.repeat(pred, 100).reshape(-1, 100)
-    facies_ax.imshow(
-        strip, cmap=CMAP_FACIES, aspect="auto",
-        extent=[0, 1, float(depth.max()), float(depth.min())],
-        vmin=1, vmax=9,
+    fig.update_yaxes(range=[depth.max() + 1, depth.min() - 1], showgrid=True)
+    fig.update_yaxes(title_text="Depth (ft)", row=1, col=1)
+    fig.update_xaxes(title_text="API", row=1, col=1)
+    fig.update_xaxes(type="log", title_text="ohm-m", row=1, col=2)
+    fig.update_xaxes(title_text="%", autorange="reversed", row=1, col=3)
+    fig.update_xaxes(title_text="b/e", row=1, col=4)
+    for col in range(5, pred_col + 1):
+        fig.update_xaxes(range=[0, 1], showticklabels=False, showgrid=False, row=1, col=col)
+    fig.update_xaxes(range=[0, 100], title_text="%", row=1, col=pred_col + 1)
+    fig.update_layout(
+        height=820, barmode="overlay", bargap=0, margin={"l": 10, "r": 10, "t": 40, "b": 10},
+        legend={"orientation": "h", "y": -0.09, "itemclick": False, "itemdoubleclick": False},
     )
-    facies_ax.set_title("Predicted Facies", fontsize=9, fontweight="bold")
-    facies_ax.set_xticks([])
+    return fig
 
-    plt.tight_layout(w_pad=0.3)
-    st.pyplot(fig)
-    plt.close(fig)
 
-# Sidebar
+def choose_well():
+    """Return (samples, notes) for the selected source, or stop the page."""
+    source = st.sidebar.radio("Data", ["Blind test well", "Upload LAS files"])
+    if source == "Blind test well":
+        name = st.sidebar.selectbox("Well", ["STUART", "CRAWFORD"])
+        st.sidebar.caption(
+            "Kansas wells the model never trained on. Core descriptions are shown for comparison."
+        )
+        try:
+            blind = get_blind()
+        except Exception as error:
+            st.error(f"The blind wells could not be downloaded from the SEG repository: {error}")
+            st.stop()
+        return blind[blind["Well"] == name].reset_index(drop=True), []
 
-with st.sidebar:
-    st.markdown("## Controls")
-    st.markdown("---")
-    st.markdown("### Model")
+    files = st.sidebar.file_uploader("LAS files", type=["las"], accept_multiple_files=True)
+    if not files:
+        st.info(
+            "Upload one or more LAS files in the sidebar. Each needs gamma ray, deep resistivity, "
+            "neutron and density curves. Units and mnemonics are worked out for you."
+        )
+        st.stop()
+    file = files[0]
+    if len(files) > 1:
+        position = st.sidebar.selectbox(
+            "Well", range(len(files)), format_func=lambda i: files[i].name
+        )
+        file = files[position]
+    try:
+        raw, units, name = parse(file.getvalue())
+    except Exception as error:
+        st.error(f"{file.name} could not be read as a LAS file: {error}")
+        st.stop()
 
-    available_models = ["Random Forest"]
-    if xgb_model is not None:
-        available_models.append("XGBoost")
-    if cnn_model is not None:
-        available_models.append("1D-CNN")
+    curves = detect_curves(raw.columns)
+    with st.sidebar.expander("Curve mapping"):
+        for role in ALIASES:
+            options = [None, *[c for c in raw.columns if c != "Depth"]]
+            choice = st.selectbox(
+                LABELS[role].capitalize(), options, index=options.index(curves.get(role)),
+                format_func=lambda c: "Not available" if c is None else c,
+                key=f"{file.name}-{role}",
+            )
+            curves.pop(role, None)
+            if choice is not None:
+                curves[role] = choice
+    try:
+        well = standardise(raw, units, curves, name)
+    except UnusableLog as error:
+        st.error(str(error))
+        st.stop()
+    return well.data, well.notes
 
-    selected_model = st.selectbox("Interpretation engine", available_models)
 
-    st.markdown("---")
-    st.markdown("###  Display")
-    show_advanced = st.checkbox("Show advanced tracks (PHIND, NM_M, RELPOS)", value=False)
+st.title("GeoPredict")
+st.caption("Rock facies from wireline logs, tested on wells the model has never seen.")
 
-    st.markdown("---")
-    st.markdown("###  Model status")
-    st.markdown(
-        f"{'✅' if rf_model  is not None else '❌'} Random Forest\n\n"
-        f"{'✅' if xgb_model is not None else '⬜'} XGBoost\n\n"
-        f"{'✅' if cnn_model is not None else '⬜'} 1D-CNN"
+data, notes = choose_well()
+if data["Depth"].max() - data["Depth"].min() > 1:
+    low, high = float(data["Depth"].min()), float(data["Depth"].max())
+    top, base = st.sidebar.slider(
+        "Depth interval (ft)", low, high, (low, high), step=STEP_FT, key=f"depth-{data['Well'][0]}"
     )
-
-
-# Main area
-
-st.title("Subsurface Facies Prediction")
-st.caption(
-    "Upload standard .las well log files to generate automated machine-learning "
-    "lithofacies classifications."
-)
-
-uploaded_files = st.file_uploader(
-    "Upload one or more well log files (.las)",
-    type=["las"],
-    accept_multiple_files=True,
-    help="LAS 2.0 and LAS 3.0 formats are supported.",
-)
-
-if not uploaded_files:
-    st.info(" Upload at least one .las file to begin.")
+    data = data[data["Depth"].between(top, base)].reset_index(drop=True)
+if len(data) < 20:
+    st.warning("Choose an interval of at least 10 ft.")
     st.stop()
 
+variant = "full" if {"NM_M", "RELPOS"} <= set(data) else "logs_only"
+result = predict(variant, data)
+metrics = get_metrics()
+tested = metrics[f"{variant}_blind"]["Ensemble + HMM"]["accuracy"]
 
-# Per-well processing loop
+view, table_tab, why_tab, performance_tab = st.tabs(
+    ["Interpretation", "Beds and export", "Why this facies?", "Model performance"]
+)
 
-for uploaded_file in uploaded_files:
-    st.markdown("---")
-    st.markdown(
-        f"<div class='section-header'>Well: {uploaded_file.name}</div>",
-        unsafe_allow_html=True,
+with view:
+    core = data["Facies"].isin(list(FACIES)) if "Facies" in data else pd.Series(False, data.index)
+    known = data["Facies"].notna() if "Facies" in data else core
+    columns = st.columns(4)
+    columns[0].metric("Interval", f"{len(result) * STEP_FT:,.0f} ft")
+    columns[1].metric("Mean confidence", f"{result['Confidence'].mean():.0%}")
+    columns[2].metric(
+        "Looks like training data", f"{result['In_domain'].mean():.0%}",
+        help="Share of samples whose logs fall inside the range covered by the training wells.",
     )
-
-    # Parse LAS 
-    try:
-        raw    = uploaded_file.read()
-        str_io = io.StringIO(raw.decode("utf-8", errors="ignore"))
-        las    = lasio.read(str_io)
-        df_las = las.df().reset_index()
-        df_las.rename(columns={df_las.columns[0]: "Depth"}, inplace=True)
-    except Exception as exc:
-        st.error(f"Could not parse {uploaded_file.name}: {exc}")
-        continue
-
-    # Well header metadata
-    with st.expander(" Well header metadata"):
-        header_rows = [
-            {"Mnemonic": item.mnemonic, "Unit": item.unit,
-             "Value": item.value, "Description": item.descr}
-            for item in las.well
-        ]
-        if header_rows:
-            st.dataframe(pd.DataFrame(header_rows), use_container_width=True, hide_index=True)
-        else:
-            st.write("No header metadata found in this file.")
-
-    # Curve mapping 
-    auto_mapping   = auto_map_curves(df_las)
-    mapped_columns = dict(auto_mapping)
-
-    missing_curves = [c for c, col in auto_mapping.items() if col is None]
-    if missing_curves:
-        st.warning(
-            f"⚠️ Could not auto-detect: {', '.join(missing_curves)}. "
-            "Set them manually in the override panel below."
-        )
+    if known.any():
+        hit = (result["Predicted"] == data["Facies"])[known].mean()
+        columns[3].metric("Agrees with core", f"{hit:.0%}")
     else:
-        st.success(
-            " Auto-mapped: " +
-            ", ".join(f"**{c}** → `{col}`" for c, col in auto_mapping.items())
+        columns[3].metric(
+            "Blind-well accuracy", f"{tested:.0%}",
+            help="Measured on two other wells in the Council Grove, Kansas, not on this one.",
         )
 
-    with st.expander("🔧 Curve mapping overrides"):
-        cols = st.columns(len(REQUIRED_CURVES))
-        for idx, curve in enumerate(REQUIRED_CURVES):
-            with cols[idx]:
-                default_col = mapped_columns.get(curve) or df_las.columns[0]
-                default_idx = (
-                    list(df_las.columns).index(default_col)
-                    if default_col in df_las.columns else 0
-                )
-                mapped_columns[curve] = st.selectbox(
-                    curve, df_las.columns, index=default_idx,
-                    key=f"{uploaded_file.name}_{curve}",
-                )
-
-    # Warn if a curve ended up pointing at the depth column (i.e. truly missing)
-    for curve, col in mapped_columns.items():
-        if col in ("Depth", "DEPT"):
-            st.sidebar.error(
-                f"{uploaded_file.name}: no {curve} log found. "
-                "Model accuracy will be reduced."
-            )
-
-    # Preprocessing 
-    df_proc = preprocess(df_las, mapped_columns)
-
-    # Depth range filter
-    depth_min = float(df_proc["Depth"].min())
-    depth_max = float(df_proc["Depth"].max())
-
-    with st.expander("📏 Filter depth range"):
-        d_lo, d_hi = st.slider(
-            "Depth interval",
-            min_value=depth_min, max_value=depth_max,
-            value=(depth_min, depth_max),
-            step=0.5,
-            key=f"{uploaded_file.name}_depth",
+    if variant == "logs_only":
+        notes = [*notes, "No marine indicator (NM_M) or relative position (RELPOS) in this file, "
+                 "so the logs-only model is used."]
+    if len(result) * STEP_FT > 2 * TRAINED_THICKNESS_FT:
+        st.warning(
+            f"The model learned from about {TRAINED_THICKNESS_FT} ft of the Council Grove Group in "
+            "each well. Predictions outside that formation are not reliable, so narrow the depth "
+            "interval to it."
         )
+    if result["In_domain"].mean() < 0.9:
+        st.warning("More than 10% of these samples look unlike the training wells.")
+    if notes:
+        st.caption(" ".join(notes))
+    st.plotly_chart(log_plot(result, bool(core.any())), width="stretch")
 
-    mask       = (df_proc["Depth"] >= d_lo) & (df_proc["Depth"] <= d_hi)
-    df_sub     = df_proc[mask].copy().reset_index(drop=True)
-    df_las_sub = df_las[mask].reset_index(drop=True)
-
-    if df_sub.empty:
-        st.warning("No data in the selected depth range.")
-        continue
-
-    # Inference
-    X_raw    = df_sub[FEATURES_ORDERED]
-    X_scaled = scaler.transform(X_raw)
-    df_sub["Predicted_Facies"] = run_inference(selected_model, X_scaled).astype(int)
-
-    # Accuracy scorecard (only when ground-truth labels are present)
-    if "FACIES" in df_las.columns:
-        from sklearn.metrics import accuracy_score, classification_report
-
-        true_labels = (
-            pd.to_numeric(df_las_sub["FACIES"], errors="coerce")
-            .fillna(-1).astype(int)
+with table_tab:
+    bed_table = beds(result)
+    st.subheader("Net thickness")
+    thickness = bed_table.groupby("Facies")["Thickness_ft"].sum()
+    fig = go.Figure(
+        go.Bar(
+            x=thickness.values, y=[label(i) for i in thickness.index], orientation="h",
+            marker_color=[FACIES[i][2] for i in thickness.index],
+            text=[f"{v:.1f} ft" for v in thickness.values], textposition="outside",
+            hovertemplate="%{y}<br>%{x:.1f} ft<extra></extra>", cliponaxis=False,
         )
-        valid = true_labels != -1
-
-        if valid.sum() > 0:
-            acc = accuracy_score(true_labels[valid], df_sub["Predicted_Facies"][valid])
-            st.markdown(
-                "<div class='section-header'> Model scorecard</div>",
-                unsafe_allow_html=True,
-            )
-            c1, c2, c3 = st.columns(3)
-            c1.metric("Overall accuracy",    f"{acc:.1%}")
-            c2.metric("Validated intervals", f"{valid.sum():,}")
-            c3.metric("Depth range",         f"{d_lo:.0f} - {d_hi:.0f} ft")
-
-            with st.expander(" Full classification report"):
-                st.code(
-                    classification_report(
-                        true_labels[valid], df_sub["Predicted_Facies"][valid]
-                    )
-                )
-
-    # Facies distribution bar chart
-    st.markdown(
-        "<div class='section-header'> Predicted facies distribution</div>",
-        unsafe_allow_html=True,
     )
-    counts = df_sub["Predicted_Facies"].value_counts().sort_index()
-    bar_df  = pd.DataFrame({
-        "Facies": [facies_label(i) for i in counts.index],
-        "Count":  counts.values,
-        "Color":  [facies_color(i) for i in counts.index],
-    })
-    fig_bar = px.bar(
-        bar_df, x="Facies", y="Count", color="Facies",
-        color_discrete_map={row["Facies"]: row["Color"] for _, row in bar_df.iterrows()},
-        template="plotly_white",
-        labels={"Count": "Depth intervals"},
+    fig.update_layout(
+        height=60 + 38 * len(thickness), margin={"l": 10, "r": 60, "t": 10, "b": 10}, bargap=0.35
     )
-    fig_bar.update_layout(showlegend=False, xaxis_tickangle=-30, margin=dict(t=20, b=60))
-    st.plotly_chart(fig_bar, use_container_width=True)
+    fig.update_yaxes(autorange="reversed")
+    fig.update_xaxes(title_text="Thickness (ft)")
+    st.plotly_chart(fig, width="stretch")
 
-    # Log strip
-    st.markdown(
-        "<div class='section-header'> Log strip</div>",
-        unsafe_allow_html=True,
-    )
-    render_log_strip(df_sub, df_las_sub, show_advanced)
-    render_facies_legend()
-
-    # GR vs Resistivity crossplot 
-    st.markdown(
-        "<div class='section-header'> GR vs Resistivity crossplot</div>",
-        unsafe_allow_html=True,
-    )
-    df_sub["Facies_Label"] = df_sub["Predicted_Facies"].map(facies_label)
-    fig_cross = px.scatter(
-        df_sub,
-        x="GR", y="ILD_log10",
-        color="Facies_Label",
-        color_discrete_map={
-            f"{i} - {v['name']}": v["color"] for i, v in FACIES_INFO.items()
+    st.subheader("Beds")
+    st.dataframe(
+        bed_table, hide_index=True, width="stretch",
+        column_config={
+            "Top_ft": st.column_config.NumberColumn("Top (ft)", format="%.1f"),
+            "Base_ft": st.column_config.NumberColumn("Base (ft)", format="%.1f"),
+            "Thickness_ft": st.column_config.NumberColumn("Thickness (ft)", format="%.1f"),
+            "Confidence": st.column_config.NumberColumn("Confidence", format="%.2f"),
         },
-        hover_data={"Depth": True, "PE": True, "PHIND": True, "Facies_Label": False},
-        labels={
-            "GR":          "Gamma Ray (API)",
-            "ILD_log10":   "Resistivity (Log10 Ohm-m)",
-            "Facies_Label": "Facies",
-        },
-        template="plotly_white",
-        opacity=0.75,
     )
-    fig_cross.update_traces(marker_size=4)
-    fig_cross.update_layout(legend_title_text="Facies", margin=dict(t=30))
-    st.plotly_chart(fig_cross, use_container_width=True)
+    file_stem = str(data["Well"][0]).replace(" ", "_").replace("/", "-")
+    left, right = st.columns(2)
+    left.download_button(
+        "Download every sample (CSV)", result.to_csv(index=False), f"{file_stem}_facies.csv"
+    )
+    right.download_button(
+        "Download beds (CSV)", bed_table.to_csv(index=False), f"{file_stem}_beds.csv"
+    )
 
-    # CSV download
+with why_tab:
+    depths = result["Depth"].tolist()
+    depth = st.select_slider("Depth (ft)", depths, value=depths[len(depths) // 2])
+    row = depths.index(depth)
+    sample = result.iloc[row]
+    first, second = int(sample["Predicted"]), int(sample["Runner_up"])
     st.markdown(
-        "<div class='section-header'> Export results</div>",
-        unsafe_allow_html=True,
+        f"**{label(first)}** with {sample['Confidence']:.0%} confidence. "
+        f"The next most likely is {label(second)} "
+        f"at {sample['P_' + FACIES[second][0]]:.0%}."
     )
-    stem = uploaded_file.name.rsplit(".", 1)[0]
-    st.download_button(
-        label=f"Download {stem}_facies.csv",
-        data=convert_df_to_csv(df_sub),
-        file_name=f"{stem}_facies.csv",
-        mime="text/csv",
-        key=f"dl_{uploaded_file.name}",
+    if sample["Confidence"] < LOW_CONFIDENCE:
+        st.warning("Low confidence. Check this depth by hand.")
+    effect = explain(get_model(variant), data, row, first)
+    fig = go.Figure(
+        go.Bar(
+            x=effect.values, y=effect.index, orientation="h",
+            marker_color=["#2a78d6" if v > 0 else "#e34948" for v in effect.values],
+            text=[f"{v:+.2f}" for v in effect.values], textposition="outside", cliponaxis=False,
+            hovertemplate="%{y}: %{x:+.2f}<extra></extra>",
+        )
+    )
+    fig.update_layout(height=280, margin={"l": 10, "r": 50, "t": 10, "b": 10}, bargap=0.4)
+    fig.update_xaxes(title_text=f"Effect on the {FACIES[first][0]} score (SHAP, log-odds)")
+    st.plotly_chart(fig, width="stretch")
+    st.caption(
+        "Blue pushed towards this facies and red pushed away. This explains the XGBoost member, "
+        "one of the three models that vote."
     )
 
-st.markdown("---")
-st.caption("Facies Predictor  |  built with Streamlit")
+with performance_tab:
+    st.markdown(
+        "Random rows put half-foot neighbours of the test samples into training, which inflates "
+        "the score. The honest question is how the model does on a **well it has never seen**."
+    )
+    rows = [
+        ("Version 1", "Random rows (inflated)", metrics["v1_random_rows"]),
+        ("Version 1", "Leave one well out", metrics["v1_unseen_wells"]),
+        ("Version 1", "Blind wells", metrics["v1_blind"]),
+        ("Version 2", "Leave one well out", metrics["full_unseen_wells"]["Ensemble + HMM"]),
+        ("Version 2", "Blind wells", metrics["full_blind"]["Ensemble + HMM"]),
+        ("Version 2, logs only", "Leave one well out",
+         metrics["logs_only_unseen_wells"]["Ensemble + HMM"]),
+        ("Version 2, logs only", "Blind wells", metrics["logs_only_blind"]["Ensemble + HMM"]),
+    ]
+    st.dataframe(
+        pd.DataFrame(
+            [
+                {"Model": m, "Test": t, "Accuracy": f"{s['accuracy']:.1%}",
+                 "Macro F1": f"{s['macro_f1']:.2f}",
+                 "Within adjacent facies": f"{s['adjacent_accuracy']:.1%}"}
+                for m, t, s in rows
+            ]
+        ),
+        hide_index=True, width="stretch",
+    )
+    coverage = metrics[f"{variant}_blind"]["accuracy_at_coverage"]
+    st.markdown(
+        f"Confidence is informative: on the blind wells, the most confident half of the "
+        f"predictions is right {coverage['50%']:.0%} of the time, against {coverage['100%']:.0%} "
+        "overall."
+    )
+    for name in ("validation", "confusion"):
+        st.image(str(REPORT_DIR / "figures" / f"{name}.png"))

@@ -10,7 +10,7 @@ from .config import ADJACENT, N_CLASSES
 def summary(y: np.ndarray, pred: np.ndarray) -> dict[str, float]:
     """Accuracy, macro F1 over the nine classes, and accuracy counting adjacent facies as right."""
     y, pred = np.asarray(y, dtype=int), np.asarray(pred, dtype=int)
-    near = [p == t or p in ADJACENT.get(t, ()) for t, p in zip(y, pred)]
+    near = [p == t or p in ADJACENT.get(t, ()) for t, p in zip(y, pred, strict=True)]
     return {
         "accuracy": float(np.mean(y == pred)),
         "macro_f1": float(

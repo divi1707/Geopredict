@@ -90,7 +90,7 @@ def main():
     oof_store = {"facies": y[real], "well": wells[real].astype("U")}
     for name in VARIANTS:
         oof = {}
-        for (variant, _, well), members in zip(jobs, folds):
+        for (variant, _, well), members in zip(jobs, folds, strict=True):
             if variant == name:
                 for member, proba in members.items():
                     oof.setdefault(member, np.zeros((len(y), 9)))[wells == well] = proba
@@ -109,8 +109,12 @@ def main():
         labelled = blind["Facies"].notna().to_numpy()
         y_blind = blind["Facies"].to_numpy()[labelled].astype(int)
         w_blind = blind["Well"].to_numpy()[labelled]
-        base = v1_forest().fit(x, y).predict(v1_features(blind, train["PE"].median()))[labelled]
-        report["v1_blind"] = summary(y_blind, base)
+        forest = v1_forest().fit(x, y)
+        # Ordinary LAS files have no geology curves. Version 1 filled them with constants.
+        no_geology = blind.assign(NM_M=1, RELPOS=0.5)
+        for name, logs in {"v1_blind": blind, "v1_blind_logs_only": no_geology}.items():
+            pred = forest.predict(v1_features(logs, train["PE"].median()))[labelled]
+            report[name] = summary(y_blind, pred)
         for name, geo in VARIANTS.items():
             model = FaciesModel(geo, n_jobs=args.jobs).fit(train)
             model.temperature = report[f"{name}_unseen_wells"]["temperature"]
