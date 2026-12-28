@@ -1,0 +1,98 @@
+{
+  "v1_random_rows": {
+    "accuracy": 0.695024077046549,
+    "macro_f1": 0.6793492609136591,
+    "adjacent_accuracy": 0.9438202247191011
+  },
+  "v1_unseen_wells": {
+    "accuracy": 0.5175718849840255,
+    "macro_f1": 0.43022895875184536,
+    "adjacent_accuracy": 0.910051609732121
+  },
+  "full_unseen_wells": {
+    "ExtraTrees": {
+      "accuracy": 0.5556647825018433,
+      "macro_f1": 0.45932205402691995,
+      "adjacent_accuracy": 0.9152125829442124
+    },
+    "XGBoost": {
+      "accuracy": 0.5421479478987467,
+      "macro_f1": 0.4249733098743251,
+      "adjacent_accuracy": 0.9063652002949127
+    },
+    "1D-CNN": {
+      "accuracy": 0.574096829687884,
+      "macro_f1": 0.5087629043561767,
+      "adjacent_accuracy": 0.9107888916195626
+    },
+    "Ensemble": {
+      "accuracy": 0.577537478495945,
+      "macro_f1": 0.4981166801282337,
+      "adjacent_accuracy": 0.9176701892356844
+    },
+    "Ensemble + HMM": {
+      "accuracy": 0.5772917178667978,
+      "macro_f1": 0.49259663311639723,
+      "adjacent_accuracy": 0.9196362742688621
+    },
+    "ci95": [
+      0.5447819346526427,
+      0.6089953930326407
+    ],
+    "per_well": {
+      "SHRIMPLIN": 0.5987261146496815,
+      "ALEXANDER D": 0.6716738197424893,
+      "SHANKLE": 0.5412026726057907,
+      "LUKE G U": 0.6637744034707158,
+      "KIMZEY A": 0.5444191343963554,
+      "CROSS H CATTLE": 0.5069860279441117,
+      "NOLAN": 0.5662650602409639,
+      "NEWBY": 0.5529157667386609,
+      "CHURCHMAN BIBLE": 0.5470297029702971
+    },
+    "temperature": 1.5571529033125147
+  },
+  "logs_only_unseen_wells": {
+    "ExtraTrees": {
+      "accuracy": 0.48955517326124354,
+      "macro_f1": 0.4149345873143091,
+      "adjacent_accuracy": 0.8451708036372573
+    },
+    "XGBoost": {
+      "accuracy": 0.4738264929958221,
+      "macro_f1": 0.41145339396997804,
+      "adjacent_accuracy": 0.8454165642664045
+    },
+    "1D-CNN": {
+      "accuracy": 0.5362496927992135,
+      "macro_f1": 0.47970441857373725,
+      "adjacent_accuracy": 0.8672892602605062
+    },
+    "Ensemble": {
+      "accuracy": 0.5278938314082084,
+      "macro_f1": 0.4638704546061631,
+      "adjacent_accuracy": 0.8695011059228311
+    },
+    "Ensemble + HMM": {
+      "accuracy": 0.5340378471368886,
+      "macro_f1": 0.4648993883843498,
+      "adjacent_accuracy": 0.8719587122143033
+    },
+    "ci95": [
+      0.5009788259435249,
+      0.56730004053032
+    ],
+    "per_well": {
+      "SHRIMPLIN": 0.6114649681528662,
+      "ALEXANDER D": 0.5665236051502146,
+      "SHANKLE": 0.5456570155902004,
+      "LUKE G U": 0.5813449023861171,
+      "KIMZEY A": 0.4624145785876993,
+      "CROSS H CATTLE": 0.4590818363273453,
+      "NOLAN": 0.5493975903614458,
+      "NEWBY": 0.4838012958963283,
+      "CHURCHMAN BIBLE": 0.551980198019802
+    },
+    "temperature": 1.561708396330181
+  }
+}
