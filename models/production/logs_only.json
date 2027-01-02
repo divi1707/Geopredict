@@ -1,0 +1,53 @@
+{
+  "sha256": "c449b5579fdcb39474cd343a8b2e57227f2bee12d50c6c64aa14bd07fdfbfb4f",
+  "use_geo": false,
+  "trained_on": {
+    "SHRIMPLIN": 471,
+    "ALEXANDER D": 466,
+    "SHANKLE": 449,
+    "LUKE G U": 461,
+    "KIMZEY A": 439,
+    "CROSS H CATTLE": 501,
+    "NOLAN": 415,
+    "NEWBY": 463,
+    "CHURCHMAN BIBLE": 404,
+    "CRAWFORD": 338,
+    "STUART": 462
+  },
+  "versions": {
+    "numpy": "2.5.5",
+    "scikit-learn": "1.6.1",
+    "xgboost": "3.5.0"
+  },
+  "trained": "2027-01-02",
+  "gate": {
+    "promote": true,
+    "reason": "Mean change +0.4 points, worst well SHRIMPLIN -0.8.",
+    "champion_on_new_wells": {
+      "CRAWFORD": 0.5088757396449705,
+      "STUART": 0.5627705627705628
+    },
+    "champion": {
+      "SHRIMPLIN": 0.5732484076433121,
+      "ALEXANDER D": 0.5815450643776824,
+      "SHANKLE": 0.5657015590200446,
+      "LUKE G U": 0.5813449023861171,
+      "KIMZEY A": 0.49658314350797267,
+      "CROSS H CATTLE": 0.49101796407185627,
+      "NOLAN": 0.5397590361445783,
+      "NEWBY": 0.509719222462203,
+      "CHURCHMAN BIBLE": 0.47029702970297027
+    },
+    "challenger": {
+      "SHRIMPLIN": 0.564755838641189,
+      "ALEXANDER D": 0.575107296137339,
+      "SHANKLE": 0.6013363028953229,
+      "LUKE G U": 0.5878524945770065,
+      "KIMZEY A": 0.5079726651480638,
+      "CROSS H CATTLE": 0.48502994011976047,
+      "NOLAN": 0.5493975903614458,
+      "NEWBY": 0.5053995680345572,
+      "CHURCHMAN BIBLE": 0.46534653465346537
+    }
+  }
+}

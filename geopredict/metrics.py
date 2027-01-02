@@ -2,6 +2,7 @@
 
 import numpy as np
 from scipy.optimize import minimize_scalar
+from scipy.stats import wilcoxon
 from sklearn.metrics import f1_score
 
 from .config import ADJACENT, N_CLASSES
@@ -17,6 +18,17 @@ def summary(y: np.ndarray, pred: np.ndarray) -> dict[str, float]:
             f1_score(y, pred, labels=range(1, N_CLASSES + 1), average="macro", zero_division=0)
         ),
         "adjacent_accuracy": float(np.mean(near)),
+    }
+
+
+def paired_wells(new: dict[str, float], old: dict[str, float]) -> dict:
+    """Compare two models well by well. The well, not the sample, is the independent unit."""
+    change = np.array([new[w] - old[w] for w in old])
+    return {
+        "mean_change": float(change.mean()),
+        "wells_better": int((change > 0).sum()),
+        "wells": len(change),
+        "wilcoxon_p": float(wilcoxon(change).pvalue) if change.any() else 1.0,
     }
 
 

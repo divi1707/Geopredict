@@ -6,12 +6,14 @@ import pytest
 
 from geopredict import cnn
 from geopredict.config import MODEL_DIR, REPORT_DIR, ROOT
+from geopredict.data import copied_rows, load_blind, load_training
 from geopredict.decode import smooth, transition_matrix
 from geopredict.features import cnn_features, tree_features
 from geopredict.interpret import beds, explain, prediction_table
 from geopredict.las_io import UnusableLog, detect_curves, read_las, standardise
 from geopredict.metrics import summary
 from geopredict.model import FaciesModel
+from geopredict.update import RejectedWell, check_new_wells, decide
 
 SAMPLES = ROOT / "sample data"
 
@@ -31,6 +33,27 @@ def synthetic(n=60, well="A", seed=0, geo=True):
 @pytest.fixture(scope="module", params=["full", "logs_only"])
 def model(request):
     return FaciesModel.load(MODEL_DIR / f"{request.param}.joblib")
+
+
+def contest_wells():
+    try:
+        return load_training(), load_blind()
+    except OSError:
+        pytest.skip("SEG data unavailable")
+
+
+def vendor_log(n=200, **changes):
+    """A plain vendor log in percent, feet and ohm-m."""
+    rng = np.random.default_rng(0)
+    log = pd.DataFrame({
+        "Depth": 2800 + 0.5 * np.arange(n), "GR": rng.normal(65, 10, n), "RILD": 5.0,
+        "CNPOR": rng.normal(20, 2, n), "DPOR": rng.normal(15, 2, n),
+    })
+    return log.assign(**changes)
+
+
+def porosity(raw, units):
+    return standardise(raw, units, detect_curves(raw.columns)).data["PHIND"].median()
 
 
 def load_sample(number):
@@ -123,12 +146,7 @@ def test_beds_cover_the_whole_interval(model):
 
 
 def test_shipped_model_reproduces_the_reported_blind_score(model):
-    from geopredict.data import load_blind
-
-    try:
-        blind = load_blind()
-    except OSError:
-        pytest.skip("SEG data unavailable")
+    _, blind = contest_wells()
     name = "full" if model.use_geo else "logs_only"
     expected = json.loads((REPORT_DIR / "metrics.json").read_text())[f"{name}_blind"]
     labelled = blind["Facies"].notna().to_numpy()
@@ -145,3 +163,118 @@ def test_dashboard_renders(well):
     app.sidebar.selectbox[0].set_value(well).run()
     assert not app.exception
     assert len(app.metric) == 4
+
+
+def test_no_training_row_appears_in_a_test_well():
+    train, blind = contest_wells()
+    assert copied_rows(train, blind) == 0
+    for well in set(train["Well"]):
+        held_out = train["Well"] == well
+        assert copied_rows(train[~held_out], train[held_out]) == 0
+
+
+def test_porosity_units_follow_the_values_not_the_label():
+    percent = vendor_log()
+    fraction = vendor_log(CNPOR=percent["CNPOR"] / 100, DPOR=percent["DPOR"] / 100)
+    expected = porosity(percent, {})
+    for label in ("PU", "V/V", ""):
+        units = {"CNPOR": label, "DPOR": label}
+        assert porosity(fraction, units) == pytest.approx(expected)
+        assert porosity(percent, units) == pytest.approx(expected)
+
+
+def test_undeclared_nulls_do_not_hide_fractions():
+    raw = vendor_log()
+    raw[["CNPOR", "DPOR"]] /= 100
+    raw.loc[::5, ["CNPOR", "DPOR"]] = -9999
+    assert porosity(raw, {}) == pytest.approx(17.5, abs=1)
+
+
+@pytest.mark.parametrize("unit,scale", [("M", 0.3048), ("MT", 0.3048), ("", 0.3048), (".1IN", 120)])
+def test_depth_units(unit, scale):
+    raw = vendor_log()
+    raw["Depth"] *= scale
+    well = standardise(raw, {"Depth": unit}, detect_curves(raw.columns))
+    assert well.data["Depth"].iloc[[0, -1]].tolist() == pytest.approx([2800, 2899.5], abs=0.5)
+
+
+def test_unknown_depth_unit_is_refused():
+    with pytest.raises(UnusableLog, match="depth unit"):
+        raw = vendor_log()
+        standardise(raw, {"Depth": "FATHOM"}, detect_curves(raw.columns))
+
+
+def test_geology_stays_at_the_right_depth_in_a_metric_file():
+    df = synthetic(400).drop(columns="Well")
+    boundary = df.loc[df["NM_M"] == 2, "Depth"].min()
+    df["Depth"] *= 0.3048
+    well = standardise(df, {"Depth": "M"}, detect_curves(df.columns))
+    assert well.has_geology and len(well.data) == 400
+    found = well.data.loc[well.data["NM_M"] == 2, "Depth"].min()
+    assert found == pytest.approx(boundary, abs=0.5)
+
+
+def test_one_corrupt_depth_is_dropped():
+    raw = vendor_log()
+    raw.loc[10, "Depth"] = 5e7
+    well = standardise(raw, {"Depth": "FT"}, detect_curves(raw.columns))
+    assert len(well.data) == 200
+
+
+def test_density_in_kg_per_m3():
+    raw = vendor_log(RHOB=2450.0).drop(columns="DPOR")
+    well = standardise(raw, {"Depth": "FT"}, detect_curves(raw.columns))
+    assert (well.data["PHIND"] - well.data["DeltaPHI"] / 2).median() == pytest.approx(15.2, abs=0.1)
+
+
+def test_repeated_mnemonics_use_the_first():
+    assert detect_curves(["Depth", "GR:1", "GR:2"])["GR"] == "GR:1"
+
+
+def test_miscalibrated_well_is_flagged(model):
+    _, blind = contest_wells()
+    well = blind[blind["Well"] == "STUART"]
+    assert model.domain.shifted_curves(well) == []
+    assert model.domain.shifted_curves(well.assign(PHIND=well["PHIND"] + 6)) == ["PHIND"]
+
+
+def test_damaged_model_is_refused(tmp_path):
+    for suffix in ("json", "joblib"):
+        content = (MODEL_DIR / f"full.{suffix}").read_bytes()
+        (tmp_path / f"full.{suffix}").write_bytes(content + b" ")
+    with pytest.raises(ValueError, match="checksum"):
+        FaciesModel.load(tmp_path / "full.joblib")
+
+
+def test_new_wells_are_checked_before_training():
+    old = synthetic(well="old").assign(Facies=3)
+    new = synthetic(well="new", seed=1).assign(Facies=3)
+    assert len(check_new_wells(new, old, True)) == len(new)
+    for bad, reason in [
+        (old, "Already"), (old.assign(Well="renamed"), "copies"), (new.head(20), "needed"),
+        (new.drop(columns="GR"), "Missing"), (new.iloc[:, :-1], "Missing"),
+        (pd.concat([new] + [synthetic(120, "new2", 2).assign(Facies=3).iloc[::2]]), "sampled"),
+    ]:
+        with pytest.raises(RejectedWell, match=reason):
+            check_new_wells(bad, old, True)
+
+
+def test_gate():
+    champion = {"A": 0.50, "B": 0.60}
+    assert decide(champion, {"A": 0.55, "B": 0.58}, {}).promote
+    assert not decide(champion, {"A": 0.49, "B": 0.60}, {}).promote
+    assert not decide(champion, {"A": 0.70, "B": 0.50}, {}).promote
+
+
+def test_dashboard_falls_back_when_the_download_fails(monkeypatch):
+    import streamlit as st
+    from streamlit.testing.v1 import AppTest
+
+    def offline():
+        raise OSError("offline")
+
+    st.cache_data.clear()
+    monkeypatch.setattr("geopredict.data.load_blind", offline)
+    app = AppTest.from_file(str(ROOT / "app.py"), default_timeout=90).run()
+    assert not app.exception
+    assert "sample well" in app.warning[0].value

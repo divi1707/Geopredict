@@ -1,193 +1,300 @@
 {
   "v1_random_rows": {
-    "accuracy": 0.695024077046549,
-    "macro_f1": 0.6793492609136591,
-    "adjacent_accuracy": 0.9438202247191011
+    "accuracy": 0.7103109656301145,
+    "macro_f1": 0.7011044732432851,
+    "adjacent_accuracy": 0.9509001636661211
   },
   "v1_unseen_wells": {
-    "accuracy": 0.5175718849840255,
-    "macro_f1": 0.43022895875184536,
-    "adjacent_accuracy": 0.910051609732121
+    "accuracy": 0.509953305480462,
+    "macro_f1": 0.3731461790266841,
+    "adjacent_accuracy": 0.9061194396657656,
+    "per_well": {
+      "SHRIMPLIN": 0.5753715498938429,
+      "ALEXANDER D": 0.5901287553648069,
+      "SHANKLE": 0.48329621380846327,
+      "LUKE G U": 0.6334056399132321,
+      "KIMZEY A": 0.4988610478359909,
+      "CROSS H CATTLE": 0.36726546906187624,
+      "NOLAN": 0.5301204819277109,
+      "NEWBY": 0.46436285097192226,
+      "CHURCHMAN BIBLE": 0.4504950495049505
+    }
+  },
+  "trivial_unseen_wells": {
+    "most_common_facies": {
+      "accuracy": 0.23101499139837797,
+      "macro_f1": 0.041702712894567555,
+      "adjacent_accuracy": 0.4885721307446547
+    },
+    "most_common_per_marine_flag": {
+      "accuracy": 0.3951830916687147,
+      "macro_f1": 0.12497154687107212,
+      "adjacent_accuracy": 0.8513148193659376
+    }
   },
   "full_unseen_wells": {
     "ExtraTrees": {
-      "accuracy": 0.5556647825018433,
-      "macro_f1": 0.45932205402691995,
-      "adjacent_accuracy": 0.9152125829442124
+      "accuracy": 0.5468173998525436,
+      "macro_f1": 0.41565685208896486,
+      "adjacent_accuracy": 0.9134922585401819
     },
     "XGBoost": {
-      "accuracy": 0.5421479478987467,
-      "macro_f1": 0.4249733098743251,
-      "adjacent_accuracy": 0.9063652002949127
+      "accuracy": 0.5450970754485132,
+      "macro_f1": 0.43524333704386264,
+      "adjacent_accuracy": 0.9073482428115016
     },
     "1D-CNN": {
-      "accuracy": 0.574096829687884,
-      "macro_f1": 0.5087629043561767,
+      "accuracy": 0.568198574588351,
+      "macro_f1": 0.4735218647021273,
       "adjacent_accuracy": 0.9107888916195626
     },
     "Ensemble": {
-      "accuracy": 0.577537478495945,
-      "macro_f1": 0.4981166801282337,
-      "adjacent_accuracy": 0.9176701892356844
+      "accuracy": 0.5745883509461784,
+      "macro_f1": 0.47483368779999957,
+      "adjacent_accuracy": 0.91717866797739
     },
     "Ensemble + HMM": {
-      "accuracy": 0.5772917178667978,
-      "macro_f1": 0.49259663311639723,
-      "adjacent_accuracy": 0.9196362742688621
+      "accuracy": 0.5726222659130007,
+      "macro_f1": 0.4633551152891609,
+      "adjacent_accuracy": 0.9166871467190956
     },
     "ci95": [
-      0.5447819346526427,
-      0.6089953930326407
+      0.5414253897886901,
+      0.6040356288277997
     ],
     "per_well": {
-      "SHRIMPLIN": 0.5987261146496815,
-      "ALEXANDER D": 0.6716738197424893,
-      "SHANKLE": 0.5412026726057907,
-      "LUKE G U": 0.6637744034707158,
-      "KIMZEY A": 0.5444191343963554,
-      "CROSS H CATTLE": 0.5069860279441117,
-      "NOLAN": 0.5662650602409639,
-      "NEWBY": 0.5529157667386609,
-      "CHURCHMAN BIBLE": 0.5470297029702971
+      "SHRIMPLIN": 0.5881104033970276,
+      "ALEXANDER D": 0.6652360515021459,
+      "SHANKLE": 0.5879732739420935,
+      "LUKE G U": 0.6529284164859002,
+      "KIMZEY A": 0.5649202733485194,
+      "CROSS H CATTLE": 0.5109780439121756,
+      "NOLAN": 0.563855421686747,
+      "NEWBY": 0.5572354211663066,
+      "CHURCHMAN BIBLE": 0.4504950495049505
     },
-    "temperature": 1.5571529033125147
+    "against_v1": {
+      "mean_change": 0.06093614407367449,
+      "wells_better": 8,
+      "wells": 9,
+      "wilcoxon_p": 0.0078125
+    },
+    "against_members": {
+      "ExtraTrees": {
+        "mean_change": 0.02431120554785519,
+        "wells_better": 6,
+        "wells": 9,
+        "wilcoxon_p": 0.0546875
+      },
+      "XGBoost": {
+        "mean_change": 0.026454305992283822,
+        "wells_better": 7,
+        "wells": 9,
+        "wilcoxon_p": 0.0390625
+      },
+      "1D-CNN": {
+        "mean_change": 0.004328548387599514,
+        "wells_better": 5,
+        "wells": 9,
+        "wilcoxon_p": 0.30078125
+      },
+      "Ensemble": {
+        "mean_change": -0.0019503600253382653,
+        "wells_better": 3,
+        "wells": 9,
+        "wilcoxon_p": 0.6875
+      }
+    },
+    "temperature": 1.5655281578443823
   },
   "logs_only_unseen_wells": {
     "ExtraTrees": {
-      "accuracy": 0.48955517326124354,
-      "macro_f1": 0.4149345873143091,
-      "adjacent_accuracy": 0.8451708036372573
+      "accuracy": 0.472597689850086,
+      "macro_f1": 0.33658406186935924,
+      "adjacent_accuracy": 0.8441877611206685
     },
     "XGBoost": {
-      "accuracy": 0.4738264929958221,
-      "macro_f1": 0.41145339396997804,
-      "adjacent_accuracy": 0.8454165642664045
+      "accuracy": 0.47063160481690836,
+      "macro_f1": 0.3564794413307457,
+      "adjacent_accuracy": 0.8527893831408209
     },
     "1D-CNN": {
-      "accuracy": 0.5362496927992135,
-      "macro_f1": 0.47970441857373725,
-      "adjacent_accuracy": 0.8672892602605062
+      "accuracy": 0.5283853526665028,
+      "macro_f1": 0.44874059953069445,
+      "adjacent_accuracy": 0.8643401327107397
     },
     "Ensemble": {
-      "accuracy": 0.5278938314082084,
-      "macro_f1": 0.4638704546061631,
-      "adjacent_accuracy": 0.8695011059228311
+      "accuracy": 0.5330548046202999,
+      "macro_f1": 0.4387019365041139,
+      "adjacent_accuracy": 0.8675350208896535
     },
     "Ensemble + HMM": {
-      "accuracy": 0.5340378471368886,
-      "macro_f1": 0.4648993883843498,
-      "adjacent_accuracy": 0.8719587122143033
+      "accuracy": 0.5350208896534775,
+      "macro_f1": 0.4354118578630475,
+      "adjacent_accuracy": 0.8707299090685672
     },
     "ci95": [
-      0.5009788259435249,
-      0.56730004053032
+      0.5015835654587736,
+      0.5679593209318514
     ],
     "per_well": {
-      "SHRIMPLIN": 0.6114649681528662,
-      "ALEXANDER D": 0.5665236051502146,
-      "SHANKLE": 0.5456570155902004,
+      "SHRIMPLIN": 0.5732484076433121,
+      "ALEXANDER D": 0.5815450643776824,
+      "SHANKLE": 0.5657015590200446,
       "LUKE G U": 0.5813449023861171,
-      "KIMZEY A": 0.4624145785876993,
-      "CROSS H CATTLE": 0.4590818363273453,
-      "NOLAN": 0.5493975903614458,
-      "NEWBY": 0.4838012958963283,
-      "CHURCHMAN BIBLE": 0.551980198019802
+      "KIMZEY A": 0.49658314350797267,
+      "CROSS H CATTLE": 0.49101796407185627,
+      "NOLAN": 0.5397590361445783,
+      "NEWBY": 0.509719222462203,
+      "CHURCHMAN BIBLE": 0.47029702970297027
     },
-    "temperature": 1.561708396330181
+    "against_v1": {
+      "mean_change": 0.023989919003771207,
+      "wells_better": 5,
+      "wells": 9,
+      "wilcoxon_p": 0.30078125
+    },
+    "against_members": {
+      "ExtraTrees": {
+        "mean_change": 0.061915017959820066,
+        "wells_better": 9,
+        "wells": 9,
+        "wilcoxon_p": 0.00390625
+      },
+      "XGBoost": {
+        "mean_change": 0.06475209736798544,
+        "wells_better": 9,
+        "wells": 9,
+        "wilcoxon_p": 0.00390625
+      },
+      "1D-CNN": {
+        "mean_change": 0.007048618571117012,
+        "wells_better": 6,
+        "wells": 9,
+        "wilcoxon_p": 0.42578125
+      },
+      "Ensemble": {
+        "mean_change": 0.0019224914412901725,
+        "wells_better": 5,
+        "wells": 9,
+        "wilcoxon_p": 0.546875
+      }
+    },
+    "temperature": 1.5960504559250648
+  },
+  "trivial_blind": {
+    "most_common_facies": {
+      "accuracy": 0.13720642768850433,
+      "macro_f1": 0.02681159420289855,
+      "adjacent_accuracy": 0.31396786155747836
+    },
+    "most_common_per_marine_flag": {
+      "accuracy": 0.2941903584672435,
+      "macro_f1": 0.1067420036573481,
+      "adjacent_accuracy": 0.7725587144622992
+    }
   },
   "v1_blind": {
-    "accuracy": 0.5500618046971569,
-    "macro_f1": 0.45337431955009244,
-    "adjacent_accuracy": 0.8714462299134734
+    "accuracy": 0.5574783683559951,
+    "macro_f1": 0.44185486587377,
+    "adjacent_accuracy": 0.8788627935723115
   },
   "v1_blind_logs_only": {
-    "accuracy": 0.27935723114956734,
-    "macro_f1": 0.1730132807029735,
-    "adjacent_accuracy": 0.4573547589616811
+    "accuracy": 0.2867737948084054,
+    "macro_f1": 0.1620598139525678,
+    "adjacent_accuracy": 0.4746600741656366
   },
   "full_blind": {
     "ExtraTrees": {
-      "accuracy": 0.580964153275649,
-      "macro_f1": 0.453678871125758,
-      "adjacent_accuracy": 0.8838071693448702
+      "accuracy": 0.5784919653893696,
+      "macro_f1": 0.4523953127337058,
+      "adjacent_accuracy": 0.892459826946848
     },
     "XGBoost": {
-      "accuracy": 0.5772558714462299,
-      "macro_f1": 0.4448133201701148,
-      "adjacent_accuracy": 0.8887515451174289
+      "accuracy": 0.5661310259579728,
+      "macro_f1": 0.4337508927854745,
+      "adjacent_accuracy": 0.8813349814585909
     },
     "1D-CNN": {
-      "accuracy": 0.5686032138442522,
-      "macro_f1": 0.41843458137333883,
-      "adjacent_accuracy": 0.896168108776267
+      "accuracy": 0.5574783683559951,
+      "macro_f1": 0.4082836517338233,
+      "adjacent_accuracy": 0.8887515451174289
     },
     "Ensemble": {
-      "accuracy": 0.5933250927070457,
-      "macro_f1": 0.42892919270341834,
-      "adjacent_accuracy": 0.9048207663782447
+      "accuracy": 0.5772558714462299,
+      "macro_f1": 0.41892318448730936,
+      "adjacent_accuracy": 0.892459826946848
     },
     "Ensemble + HMM": {
-      "accuracy": 0.6019777503090235,
-      "macro_f1": 0.4344442784425364,
-      "adjacent_accuracy": 0.9110012360939431
+      "accuracy": 0.580964153275649,
+      "macro_f1": 0.4205713234581694,
+      "adjacent_accuracy": 0.8986402966625463
     },
     "ci95": [
-      0.5361931523364771,
-      0.6629633046330463
+      0.509245583844844,
+      0.6464038637904223
     ],
     "per_well": {
-      "STUART": 0.5844155844155844,
-      "CRAWFORD": 0.6253602305475504
+      "STUART": 0.5714285714285714,
+      "CRAWFORD": 0.5936599423631124
     },
-    "ece": 0.04252017861044244,
+    "ece": 0.04988382270859132,
+    "ece_per_well": {
+      "STUART": 0.11322083747190155,
+      "CRAWFORD": 0.0736780841417147
+    },
     "accuracy_at_coverage": {
-      "25%": 0.7475247524752475,
-      "50%": 0.7128712871287128,
-      "75%": 0.665016501650165,
-      "100%": 0.6019777503090235
+      "25%": 0.7673267326732673,
+      "50%": 0.7079207920792079,
+      "75%": 0.6452145214521452,
+      "100%": 0.580964153275649
     },
     "samples": 809
   },
   "logs_only_blind": {
     "ExtraTrees": {
-      "accuracy": 0.4684796044499382,
-      "macro_f1": 0.36515590274756743,
-      "adjacent_accuracy": 0.7515451174289246
+      "accuracy": 0.4635352286773795,
+      "macro_f1": 0.3314364804663771,
+      "adjacent_accuracy": 0.7503090234857849
     },
     "XGBoost": {
-      "accuracy": 0.49443757725587145,
-      "macro_f1": 0.43032972417915244,
-      "adjacent_accuracy": 0.799752781211372
+      "accuracy": 0.5030902348578492,
+      "macro_f1": 0.39291215604322915,
+      "adjacent_accuracy": 0.8071693448702101
     },
     "1D-CNN": {
-      "accuracy": 0.5216316440049443,
-      "macro_f1": 0.3765865037378375,
-      "adjacent_accuracy": 0.8467243510506799
+      "accuracy": 0.519159456118665,
+      "macro_f1": 0.3722273902427528,
+      "adjacent_accuracy": 0.8393077873918418
     },
     "Ensemble": {
-      "accuracy": 0.5327564894932015,
-      "macro_f1": 0.40898328861382527,
-      "adjacent_accuracy": 0.8405438813349815
+      "accuracy": 0.5364647713226205,
+      "macro_f1": 0.3811272880513403,
+      "adjacent_accuracy": 0.8516687268232386
     },
     "Ensemble + HMM": {
-      "accuracy": 0.5451174289245982,
-      "macro_f1": 0.3944920155610193,
-      "adjacent_accuracy": 0.8566131025957973
+      "accuracy": 0.5265760197775031,
+      "macro_f1": 0.3720101420932865,
+      "adjacent_accuracy": 0.8467243510506799
     },
     "ci95": [
-      0.47718724613206237,
-      0.6074655919115947
+      0.4552036247253708,
+      0.5925477340694733
     ],
     "per_well": {
-      "STUART": 0.5714285714285714,
-      "CRAWFORD": 0.5100864553314121
+      "STUART": 0.5541125541125541,
+      "CRAWFORD": 0.4899135446685879
     },
-    "ece": 0.04352818416421167,
+    "ece": 0.05342468110430084,
+    "ece_per_well": {
+      "STUART": 0.06998014489020422,
+      "CRAWFORD": 0.04493187644717645
+    },
     "accuracy_at_coverage": {
-      "25%": 0.6881188118811881,
-      "50%": 0.6435643564356436,
-      "75%": 0.5874587458745875,
-      "100%": 0.5451174289245982
+      "25%": 0.7029702970297029,
+      "50%": 0.6386138613861386,
+      "75%": 0.5676567656765676,
+      "100%": 0.5265760197775031
     },
     "samples": 809
   }

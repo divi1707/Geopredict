@@ -1,6 +1,7 @@
 """Turn a vendor LAS file into the units, curves and sampling the models were trained on."""
 
 import io
+import re
 from dataclasses import dataclass, field
 
 import lasio
@@ -31,6 +32,15 @@ PHYSICAL_LIMITS = {
     "GR": (0, 600), "RES": (0.05, 1e4), "NPHI": (-15, 80), "DPHI": (-15, 80),
     "RHOB": (1.3, 3.2), "PE": (0.5, 12),
 }
+CONTEST_LIMITS = {"ILD_log10": (-1.3, 4), "DeltaPHI": (-50, 60), "PHIND": (-15, 80)}
+# Null markers that files often use without declaring them.
+NULLS = [-999, -999.25, -9999, -9999.25, -99999]
+FEET_PER_UNIT = {
+    **dict.fromkeys(["F", "FT", "FEET", "FOOT"], 1.0),
+    **dict.fromkeys(["M", "MT", "MTR", "METER", "METERS", "METRE", "METRES"], 1 / 0.3048),
+    **dict.fromkeys([".1IN", "0.1IN", "0.1 IN"], 1 / 120),
+}
+MAX_DEPTH_FT = 45_000  # deeper than any well ever drilled
 LIMESTONE_DENSITY, FLUID_DENSITY = 2.71, 1.0
 MAX_GAP_FT = 2.0
 
@@ -56,6 +66,8 @@ def read_las(content: bytes) -> tuple[pd.DataFrame, dict[str, str], str]:
     las = lasio.read(io.StringIO(content.decode("utf-8", errors="ignore")))
     df = las.df().reset_index()
     df = df.rename(columns={df.columns[0]: "Depth"}).apply(pd.to_numeric, errors="coerce")
+    logs = df.columns[1:]
+    df[logs] = df[logs].replace(NULLS, np.nan)
     units = {curve.mnemonic: (curve.unit or "").upper() for curve in las.curves}
     units["Depth"] = (las.curves[0].unit or "").upper()
     name = str(las.well.WELL.value).strip() if "WELL" in las.well else ""
@@ -64,7 +76,8 @@ def read_las(content: bytes) -> tuple[pd.DataFrame, dict[str, str], str]:
 
 def detect_curves(columns) -> dict[str, str]:
     """Match each measurement to the best available mnemonic."""
-    by_upper = {str(c).upper(): c for c in reversed(list(columns))}
+    # lasio renames repeated curves to GR:1, GR:2. Take the first.
+    by_upper = {re.sub(r":\d+$", "", str(c).upper()): c for c in reversed(list(columns))}
     found = {}
     for role, names in ALIASES.items():
         match = next((by_upper[n] for n in names if n in by_upper), None)
@@ -73,15 +86,42 @@ def detect_curves(columns) -> dict[str, str]:
     return found
 
 
-def _porosity_percent(curve: pd.Series, unit: str) -> tuple[pd.Series, bool]:
-    fraction = unit in {"V/V", "DECP", "DEC", "M3/M3", "FT3/FT3"}
-    if not fraction and unit not in {"PU", "%", "PERCENT"}:
-        fraction = curve.abs().quantile(0.9) < 1.0
-    return (curve * 100, True) if fraction else (curve, False)
+def _depth_feet(depth: pd.Series, unit: str) -> tuple[pd.Series, list[str]]:
+    notes = []
+    if not unit:
+        # Metric files are usually sampled at 0.1524 m, which is half a foot.
+        step = depth.sort_values().diff().median()
+        metric = any(abs(step - s) < 1e-3 for s in (0.1524, 0.0762, 0.3048))
+        unit = "M" if metric else "FT"
+        notes.append(f"Depth has no unit, so {'metres' if metric else 'feet'} are assumed.")
+    if unit not in FEET_PER_UNIT:
+        raise UnusableLog(f"The depth unit {unit!r} is not recognised. Use feet or metres.")
+    feet = depth * FEET_PER_UNIT[unit]
+    if FEET_PER_UNIT[unit] != 1:
+        notes.append("Depth converted to feet.")
+    valid = feet.between(0, MAX_DEPTH_FT)
+    if (~valid & depth.notna()).any():
+        notes.append("Samples with impossible depths were dropped.")
+    return feet.where(valid), notes
+
+
+def _porosity_percent(curve: pd.Series, unit: str) -> tuple[pd.Series, list[str]]:
+    """Convert to percent by magnitude, because unit labels are often wrong."""
+    fraction = curve.where(curve.abs() <= 100).abs().quantile(0.9) < 1.0
+    labelled_percent = unit in {"PU", "%", "PERCENT"}
+    labelled_fraction = unit in {"V/V", "DECP", "DEC", "M3/M3", "FT3/FT3"}
+    if fraction:
+        note = "Porosity converted from fractions to percent."
+        if labelled_percent:
+            note = f"Porosity is labelled {unit} but holds fractions, so it was converted."
+        return curve * 100, [note]
+    if labelled_fraction:
+        return curve, [f"Porosity is labelled {unit} but already holds percent."]
+    return curve, []
 
 
 def _limit(curve: pd.Series, role: str) -> pd.Series:
-    low, high = PHYSICAL_LIMITS[role]
+    low, high = (PHYSICAL_LIMITS | CONTEST_LIMITS)[role]
     return curve.where(curve.between(low, high))
 
 
@@ -100,11 +140,8 @@ def standardise(
     df: pd.DataFrame, units: dict[str, str], curves: dict[str, str], name: str = "Well"
 ) -> WellLog:
     """Convert raw curves to GR, log10 resistivity, DeltaPHI, PHIND and PE at 0.5 ft."""
-    notes = []
-    out = pd.DataFrame({"Depth": df["Depth"]})
-    if units.get("Depth", "") in {"M", "METER", "METRE", "METERS", "METRES"}:
-        out["Depth"] = out["Depth"] / 0.3048
-        notes.append("Depth converted from metres to feet.")
+    depth, notes = _depth_feet(df["Depth"], units.get("Depth", ""))
+    out = pd.DataFrame({"Depth": depth})
 
     contest = {c.upper(): c for c in df.columns}
     direct = all(c.upper() in contest for c in CONTEST)
@@ -121,31 +158,39 @@ def standardise(
     out["GR"] = _limit(df[curves["GR"]], "GR")
     if direct:
         for curve in CONTEST:
-            out[curve] = df[contest[curve.upper()]]
+            out[curve] = _limit(df[contest[curve.upper()]], curve)
     else:
         out["ILD_log10"] = np.log10(_limit(df[curves["RES"]], "RES"))
-        neutron, changed = _porosity_percent(df[curves["NPHI"]], units.get(curves["NPHI"], ""))
+        neutron, changes = _porosity_percent(df[curves["NPHI"]], units.get(curves["NPHI"], ""))
         if "DPHI" in curves:
-            density, also = _porosity_percent(df[curves["DPHI"]], units.get(curves["DPHI"], ""))
-            changed = changed or also
+            density, more = _porosity_percent(df[curves["DPHI"]], units.get(curves["DPHI"], ""))
+            changes += more
         else:
-            rhob = _limit(df[curves["RHOB"]], "RHOB")
+            rhob = df[curves["RHOB"]]
+            if rhob.where(rhob > 0).median() > 1000:
+                rhob = rhob / 1000
+                notes.append("Bulk density converted from kg/m3 to g/cc.")
+            rhob = _limit(rhob, "RHOB")
             density = 100 * (LIMESTONE_DENSITY - rhob) / (LIMESTONE_DENSITY - FLUID_DENSITY)
             notes.append("Density porosity computed from bulk density with a limestone matrix.")
-        if changed:
-            notes.append("Porosity converted from fractions to percent.")
+        notes += dict.fromkeys(changes)
         neutron, density = _limit(neutron, "NPHI"), _limit(density, "DPHI")
         out["DeltaPHI"] = neutron - density
         out["PHIND"] = (neutron + density) / 2
     out["PE"] = _limit(df[curves["PE"]], "PE") if "PE" in curves else np.nan
-    if "PE" not in curves:
+    if out["PE"].isna().all():
         notes.append("No photoelectric log, so it is estimated from the other curves.")
 
+    if out["Depth"].notna().sum() < 20:
+        raise UnusableLog("This file has fewer than 20 samples with a valid depth.")
     out = _resample(out)
     # Geology and core labels are categories, so take the nearest value instead of averaging.
     extras = [c for c in ("NM_M", "RELPOS", "FACIES") if c in contest]
     if extras:
-        source = df[["Depth"] + [contest[c] for c in extras]].dropna(subset=["Depth"])
+        # Use the converted depths, or a metric file would get its geology from the wrong place.
+        source = df[[contest[c] for c in extras]].copy()
+        source.insert(0, "Depth", depth)
+        source = source.dropna(subset=["Depth"])
         source.columns = ["Depth"] + ["Facies" if c == "FACIES" else c for c in extras]
         source["Depth"] = source["Depth"].astype(float)
         out = pd.merge_asof(
@@ -159,7 +204,12 @@ def standardise(
         out = out.drop(columns=["NM_M", "RELPOS"], errors="ignore")
     complete = out[required].notna().all(axis=1)
     if complete.sum() < 20:
-        raise UnusableLog("Fewer than 10 ft of this well have all the required curves.")
+        empty = [c for c in required if out[c].notna().sum() < 20]
+        reason = f" {', '.join(empty)} has almost no usable readings." if empty else ""
+        raise UnusableLog(
+            "Fewer than 10 ft of this well have all the required curves with plausible values."
+            + reason
+        )
     out = out[complete].reset_index(drop=True)
     out.insert(0, "Well", name)
     return WellLog(name, out, curves, notes)

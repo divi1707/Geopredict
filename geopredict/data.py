@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from .config import DATA_DIR
+from .config import DATA_DIR, PSEUDO_WELL
 
 BASE_URL = "https://raw.githubusercontent.com/seg/2016-ml-contest/master/"
 FILES = {
@@ -34,7 +34,16 @@ def fetch(name: str) -> Path:
 
 
 def load_training() -> pd.DataFrame:
-    return pd.read_csv(fetch("facies_vectors.csv")).rename(columns={"Well Name": "Well"})
+    """The nine real training wells. The pseudo-well is dropped because it copies test rows."""
+    df = pd.read_csv(fetch("facies_vectors.csv")).rename(columns={"Well Name": "Well"})
+    return df[df["Well"] != PSEUDO_WELL].reset_index(drop=True)
+
+
+def copied_rows(a: pd.DataFrame, b: pd.DataFrame) -> int:
+    """How many rows of ``a`` also appear in ``b`` with the same depth and logs."""
+    keys = ["Depth", "GR", "ILD_log10", "DeltaPHI", "PHIND"]
+    seen = set(map(tuple, b[keys].astype(float).round(3).to_numpy()))
+    return sum(tuple(row) in seen for row in a[keys].astype(float).round(3).to_numpy())
 
 
 def load_blind() -> pd.DataFrame:

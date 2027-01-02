@@ -7,7 +7,7 @@ import plotly.graph_objects as go
 import streamlit as st
 from plotly.subplots import make_subplots
 
-from geopredict.config import FACIES, MODEL_DIR, REPORT_DIR, STEP_FT
+from geopredict.config import FACIES, MODEL_DIR, REPORT_DIR, ROOT, STEP_FT
 from geopredict.data import load_blind
 from geopredict.interpret import beds, explain, prediction_table
 from geopredict.las_io import ALIASES, LABELS, UnusableLog, detect_curves, read_las, standardise
@@ -15,6 +15,7 @@ from geopredict.model import FaciesModel
 
 TRAINED_THICKNESS_FT = 250
 LOW_CONFIDENCE = 0.4
+SAMPLE_LAS = ROOT / "sample data" / "1055846634.las"
 
 st.set_page_config(page_title="GeoPredict", page_icon="🪨", layout="wide")
 
@@ -22,6 +23,14 @@ st.set_page_config(page_title="GeoPredict", page_icon="🪨", layout="wide")
 @st.cache_resource(show_spinner="Loading models")
 def get_model(name: str) -> FaciesModel:
     return FaciesModel.load(MODEL_DIR / f"{name}.joblib")
+
+
+def choose_model(variant: str, blind: bool) -> str:
+    """Uploads use the retrained model if one passed the gate. The blind wells never do, because
+    that model may have learned from them."""
+    production = f"production/{variant}"
+    exists = (MODEL_DIR / f"{production}.joblib").exists()
+    return production if exists and not blind else variant
 
 
 @st.cache_data(show_spinner="Downloading the blind wells")
@@ -116,7 +125,7 @@ def log_plot(result: pd.DataFrame, show_core: bool) -> go.Figure:
 
 
 def choose_well():
-    """Return (samples, notes) for the selected source, or stop the page."""
+    """Return (samples, notes, is a blind well) for the selected source, or stop the page."""
     source = st.sidebar.radio("Data", ["Blind test well", "Upload LAS files"])
     if source == "Blind test well":
         name = st.sidebar.selectbox("Well", ["STUART", "CRAWFORD"])
@@ -126,9 +135,14 @@ def choose_well():
         try:
             blind = get_blind()
         except Exception as error:
-            st.error(f"The blind wells could not be downloaded from the SEG repository: {error}")
-            st.stop()
-        return blind[blind["Well"] == name].reset_index(drop=True), []
+            st.warning(
+                f"The blind wells could not be downloaded from the SEG repository ({error}), so "
+                "this is a sample well without a core description."
+            )
+            raw, units, sample = parse(SAMPLE_LAS.read_bytes())
+            well = standardise(raw, units, detect_curves(raw.columns), sample)
+            return well.data, well.notes, False
+        return blind[blind["Well"] == name].reset_index(drop=True), [], True
 
     files = st.sidebar.file_uploader("LAS files", type=["las"], accept_multiple_files=True)
     if not files:
@@ -166,17 +180,20 @@ def choose_well():
     except UnusableLog as error:
         st.error(str(error))
         st.stop()
-    return well.data, well.notes
+    return well.data, well.notes, False
 
 
 st.title("GeoPredict")
 st.caption("Rock facies from wireline logs, tested on wells the model has never seen.")
 
-data, notes = choose_well()
+data, notes, is_blind = choose_well()
 if data["Depth"].max() - data["Depth"].min() > 1:
     low, high = float(data["Depth"].min()), float(data["Depth"].max())
     top, base = st.sidebar.slider(
-        "Depth interval (ft)", low, high, (low, high), step=STEP_FT, key=f"depth-{data['Well'][0]}"
+        "Interval to interpret (ft)", low, high, (low, high), step=STEP_FT,
+        key=f"depth-{data['Well'][0]}",
+        help="Set this to the Council Grove Group. The model compares each log with the rest of "
+        "this interval, so changing it can change predictions. To look closer, zoom the plot.",
     )
     data = data[data["Depth"].between(top, base)].reset_index(drop=True)
 if len(data) < 20:
@@ -184,7 +201,8 @@ if len(data) < 20:
     st.stop()
 
 variant = "full" if {"NM_M", "RELPOS"} <= set(data) else "logs_only"
-result = predict(variant, data)
+model_name = choose_model(variant, is_blind)
+result = predict(model_name, data)
 metrics = get_metrics()
 tested = metrics[f"{variant}_blind"]["Ensemble + HMM"]["accuracy"]
 
@@ -194,7 +212,6 @@ view, table_tab, why_tab, performance_tab = st.tabs(
 
 with view:
     core = data["Facies"].isin(list(FACIES)) if "Facies" in data else pd.Series(False, data.index)
-    known = data["Facies"].notna() if "Facies" in data else core
     columns = st.columns(4)
     columns[0].metric("Interval", f"{len(result) * STEP_FT:,.0f} ft")
     columns[1].metric("Mean confidence", f"{result['Confidence'].mean():.0%}")
@@ -202,13 +219,14 @@ with view:
         "Looks like training data", f"{result['In_domain'].mean():.0%}",
         help="Share of samples whose logs fall inside the range covered by the training wells.",
     )
-    if known.any():
-        hit = (result["Predicted"] == data["Facies"])[known].mean()
+    if core.any():
+        hit = (result["Predicted"] == data["Facies"])[core].mean()
         columns[3].metric("Agrees with core", f"{hit:.0%}")
     else:
         columns[3].metric(
-            "Blind-well accuracy", f"{tested:.0%}",
-            help="Measured on two other wells in the Council Grove, Kansas, not on this one.",
+            "Accuracy on test wells", f"{tested:.0%}",
+            help="Measured on two other wells in the Council Grove, Kansas, by a model that had "
+            "not seen them. This well has no core description, so its own accuracy is unknown.",
         )
 
     if variant == "logs_only":
@@ -222,6 +240,12 @@ with view:
         )
     if result["In_domain"].mean() < 0.9:
         st.warning("More than 10% of these samples look unlike the training wells.")
+    shifted = get_model(model_name).domain.shifted_curves(data)
+    if shifted:
+        st.warning(
+            f"The typical {' and '.join(shifted)} here is outside the range of every training well. "
+            "That usually means a units or calibration problem, or a different formation."
+        )
     if (result["Predicted"] == 6).any():
         notes = [*notes, "Read wackestone as wackestone or mudstone: these logs do not separate "
                  "the two reliably."]
@@ -280,7 +304,7 @@ with why_tab:
     )
     if sample["Confidence"] < LOW_CONFIDENCE:
         st.warning("Low confidence. Check this depth by hand.")
-    effect = explain(get_model(variant), data, row, first)
+    effect = explain(get_model(model_name), data, row, first)
     fig = go.Figure(
         go.Bar(
             x=effect.values, y=effect.index, orientation="h",
@@ -303,14 +327,16 @@ with performance_tab:
         "the score. The honest question is how the model does on a **well it has never seen**."
     )
     rows = [
+        ("Always the most common facies", "Leave one well out",
+         metrics["trivial_unseen_wells"]["most_common_facies"]),
         ("Version 1", "Random rows (inflated)", metrics["v1_random_rows"]),
         ("Version 1", "Leave one well out", metrics["v1_unseen_wells"]),
         ("Version 1", "Blind wells", metrics["v1_blind"]),
-        ("Version 2", "Leave one well out", metrics["full_unseen_wells"]["Ensemble + HMM"]),
-        ("Version 2", "Blind wells", metrics["full_blind"]["Ensemble + HMM"]),
-        ("Version 2, logs only", "Leave one well out",
+        ("Version 3", "Leave one well out", metrics["full_unseen_wells"]["Ensemble + HMM"]),
+        ("Version 3", "Blind wells", metrics["full_blind"]["Ensemble + HMM"]),
+        ("Version 3, logs only", "Leave one well out",
          metrics["logs_only_unseen_wells"]["Ensemble + HMM"]),
-        ("Version 2, logs only", "Blind wells", metrics["logs_only_blind"]["Ensemble + HMM"]),
+        ("Version 3, logs only", "Blind wells", metrics["logs_only_blind"]["Ensemble + HMM"]),
     ]
     st.dataframe(
         pd.DataFrame(
@@ -329,5 +355,5 @@ with performance_tab:
         f"predictions is right {coverage['50%']:.0%} of the time, against {coverage['100%']:.0%} "
         "overall."
     )
-    for name in ("validation", "confusion"):
+    for name in ("validation", "learning_curve", "confusion"):
         st.image(str(REPORT_DIR / "figures" / f"{name}.png"))

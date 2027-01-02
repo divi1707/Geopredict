@@ -12,8 +12,8 @@ GEO = ["NM_M", "RELPOS"]
 N_CLASSES = 9
 STEP_FT = 0.5  # sampling interval of the training data
 
-# Recruit F9 is a pseudo-well: hand-picked facies 9 samples from several wells.
-# It may be used for training but is meaningless as a validation well.
+# Recruit F9 is a pseudo-well. All 80 of its rows are copies of bafflestone samples in real wells,
+# six of them in the blind well STUART, so keeping it leaks test answers into training.
 PSEUDO_WELL = "Recruit F9"
 
 FACIES = {
@@ -35,6 +35,6 @@ ADJACENT = {
 }
 
 # Chosen by leave-one-well-out cross-validation on the training wells only.
-TREE_WEIGHT = 0.5         # remaining weight goes to the CNN
+TREE_WEIGHT = 0.25        # remaining weight goes to the CNN
 TRANSITION_WEIGHT = 0.35  # strength of the bed-succession prior when decoding
 CNN_SEEDS = 5

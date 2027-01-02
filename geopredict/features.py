@@ -10,7 +10,7 @@ from .config import GEO, LOGS
 class PEImputer:
     """Estimate missing photoelectric logs from the other curves.
 
-    Three of the ten training wells have no PE log. Filling them with one constant would hand
+    Two of the nine training wells have no PE log. Filling them with one constant would hand
     the model a fake "which well is this" signal, so PE is regressed from the other logs.
     """
 

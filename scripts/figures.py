@@ -12,6 +12,7 @@ from sklearn.metrics import confusion_matrix
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from geopredict.config import FACIES, REPORT_DIR  # noqa: E402
+from geopredict.data import load_blind  # noqa: E402
 
 OUT = REPORT_DIR / "figures"
 GRAY, ORANGE, BLUE, INK = "#b5b3ab", "#eb6834", "#2a78d6", "#33322e"
@@ -27,7 +28,7 @@ def validation(metrics):
     bars = [
         ("Version 1, random rows (inflated)", metrics["v1_random_rows"]["accuracy"], GRAY),
         ("Version 1, blind wells", metrics["v1_blind"]["accuracy"], ORANGE),
-        ("Version 2, blind wells", metrics["full_blind"]["Ensemble + HMM"]["accuracy"], BLUE),
+        ("Version 3, blind wells", metrics["full_blind"]["Ensemble + HMM"]["accuracy"], BLUE),
     ]
     fig, ax = plt.subplots(figsize=(7.5, 2.2))
     for i, (_, value, color) in enumerate(bars):
@@ -41,8 +42,25 @@ def validation(metrics):
     plt.close(fig)
 
 
-def confusion(store):
-    truth, pred = store["blind_facies"], store["full_blind"].argmax(1) + 1
+def learning_curve(report):
+    fig, ax = plt.subplots(figsize=(7.5, 3))
+    for name, color, text in (
+        ("full", BLUE, "With geology curves"), ("logs_only", ORANGE, "Logs only")
+    ):
+        sizes = [int(n) for n in report[name]]
+        scores = [100 * v for v in report[name].values()]
+        ax.plot(sizes, scores, color=color, marker="o", lw=2)
+        ax.text(sizes[-1] + 0.2, scores[-1], f"{text}, {scores[-1]:.0f}%", va="center")
+    ax.set(xlabel="Training wells", ylabel="Accuracy on unseen wells (%)", xlim=(0.5, 11),
+           ylim=(30, 65), xticks=sizes)
+    ax.grid(axis="y", color="#e8e6df")
+    ax.set_axisbelow(True)
+    fig.savefig(OUT / "learning_curve.png")
+    plt.close(fig)
+
+
+def confusion(store, facies):
+    truth, pred = facies, store["full_blind"].argmax(1) + 1
     keep = truth <= 9
     counts = confusion_matrix(truth[keep], pred[keep], labels=range(1, 10))
     share = counts / counts.sum(axis=1, keepdims=True)
@@ -63,12 +81,12 @@ def confusion(store):
     plt.close(fig)
 
 
-def strips(store):
+def strips(store, facies):
     colors = ListedColormap([FACIES[i][2] for i in FACIES])
     fig, axes = plt.subplots(2, 2, figsize=(9, 3.4), gridspec_kw={"hspace": 0.12, "wspace": 0.12})
     for col, well in enumerate(("STUART", "CRAWFORD")):
         rows = store["blind_well"] == well
-        truth = np.where(store["blind_facies"][rows] <= 9, store["blind_facies"][rows], np.nan)
+        truth = np.where(facies[rows] <= 9, facies[rows], np.nan)
         pred, depth = store["full_blind"][rows].argmax(1) + 1, store["blind_depth"][rows]
         edges = np.append(depth, depth[-1] + 0.5)
         for ax, values, name in ((axes[0, col], truth, "Core"), (axes[1, col], pred, "Predicted")):
@@ -90,5 +108,7 @@ if __name__ == "__main__":
     OUT.mkdir(parents=True, exist_ok=True)
     validation(json.loads((REPORT_DIR / "metrics.json").read_text()))
     predictions = np.load(REPORT_DIR / "predictions.npz")
-    confusion(predictions)
-    strips(predictions)
+    truth = load_blind()["Facies"].dropna().to_numpy()
+    learning_curve(json.loads((REPORT_DIR / "learning_curve.json").read_text()))
+    confusion(predictions, truth)
+    strips(predictions, truth)

@@ -1,4 +1,4 @@
-"""Flag depths whose logs look unlike anything in the training wells."""
+"""Flag depths, or whole wells, whose logs look unlike the training wells."""
 
 import numpy as np
 import pandas as pd
@@ -15,7 +15,19 @@ class DomainCheck:
         core = x[(np.abs(x - self.center) <= 5 * x.std(axis=0)).all(axis=1)]
         self.precision = np.linalg.inv(np.cov(core.T))
         self.limit = np.quantile(self.distance(df), 0.99)
+        self.well_medians = df.groupby("Well")[CURVES].median()
         return self
+
+    def shifted_curves(self, df: pd.DataFrame) -> list[str]:
+        """Curves whose typical value in this well is well outside that of every training well.
+
+        A miscalibrated tool moves a whole curve while each sample still looks plausible, which
+        the sample-by-sample check misses.
+        """
+        low, high = self.well_medians.min(), self.well_medians.max()
+        margin = 0.25 * (high - low)
+        median = df[CURVES].median()
+        return [c for c in CURVES if not low[c] - margin[c] <= median[c] <= high[c] + margin[c]]
 
     def distance(self, df: pd.DataFrame) -> np.ndarray:
         delta = df[CURVES].to_numpy() - self.center

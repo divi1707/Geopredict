@@ -1,4 +1,4 @@
-"""Train the deployed models on every training well. Run scripts/evaluate.py first."""
+"""Train the benchmark models on the nine training wells. Run scripts/evaluate.py first."""
 
 import json
 import sys
@@ -18,7 +18,8 @@ def main():
         model = FaciesModel(use_geo, n_jobs=4).fit(train)
         model.temperature = metrics[f"{name}_unseen_wells"]["temperature"]
         path = MODEL_DIR / f"{name}.joblib"
-        model.save(path)
+        scores = metrics[f"{name}_unseen_wells"]["Ensemble + HMM"]
+        model.save(path, unseen_well_accuracy=scores["accuracy"])
         print(f"{path.name}: {path.stat().st_size / 1e6:.1f} MB")
 
 

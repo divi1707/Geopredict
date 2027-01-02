@@ -1,0 +1,21 @@
+{
+  "sha256": "5874bb1cc973d27f25879c227471b783a76809bcc717ab365d4f59d32ca943b1",
+  "use_geo": false,
+  "trained_on": {
+    "SHRIMPLIN": 471,
+    "ALEXANDER D": 466,
+    "SHANKLE": 449,
+    "LUKE G U": 461,
+    "KIMZEY A": 439,
+    "CROSS H CATTLE": 501,
+    "NOLAN": 415,
+    "NEWBY": 463,
+    "CHURCHMAN BIBLE": 404
+  },
+  "versions": {
+    "numpy": "2.5.5",
+    "scikit-learn": "1.6.1",
+    "xgboost": "3.5.0"
+  },
+  "unseen_well_accuracy": 0.5350208896534775
+}
