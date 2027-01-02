@@ -243,8 +243,8 @@ with view:
     shifted = get_model(model_name).domain.shifted_curves(data)
     if shifted:
         st.warning(
-            f"The typical {' and '.join(shifted)} here is outside the range of every training well. "
-            "That usually means a units or calibration problem, or a different formation."
+            f"The typical {' and '.join(shifted)} here is outside the range of every training "
+            "well. That usually means a units or calibration problem, or a different formation."
         )
     if (result["Predicted"] == 6).any():
         notes = [*notes, "Read wackestone as wackestone or mudstone: these logs do not separate "
